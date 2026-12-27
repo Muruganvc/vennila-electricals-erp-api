@@ -1,0 +1,27 @@
+# Build output and tooling
+**/bin/
+**/obj/
+.git/
+.vs/
+.vscode/
+**/node_modules/
+**/dist/
+**/TestResults/
+
+# Local and environment-specific configuration
+.env
+.env.*
+**/appsettings.*.json
+**/secrets.json
+**/*.user
+**/*.suo
+**/launchSettings.json
+**/*.pfx
+**/*.pem
+**/*.key
+
+# Local data and logs
+**/App_Data/
+**/*.log
+Thumbs.db
+.DS_Store

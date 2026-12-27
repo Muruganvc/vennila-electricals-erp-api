@@ -1,0 +1,10 @@
+@baseUrl = https://localhost:7253
+@accessToken = replace-with-super-admin-access-token
+
+### List recent audit events
+GET {{baseUrl}}/api/administration/audit-logs?page=1&pageSize=25
+Authorization: Bearer {{accessToken}}
+
+### Search audit events by user, entity, action, or entity ID
+GET {{baseUrl}}/api/administration/audit-logs?page=1&pageSize=25&search=SalesInvoice
+Authorization: Bearer {{accessToken}}
