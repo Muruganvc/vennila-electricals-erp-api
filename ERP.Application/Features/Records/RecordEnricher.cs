@@ -50,6 +50,17 @@ internal static class RecordEnricher
             for (var index = 0; index < subcategories.Length; index++)
                 records[index]["categoryName"] = names.GetValueOrDefault(subcategories[index].CategoryId, string.Empty);
         }
+        else if (typeof(TEntity) == typeof(Brand))
+        {
+            var brands = entities.Cast<Brand>().ToArray();
+            var brandIds = brands.Select(item => item.Id).ToArray();
+            var mappings = await unitOfWork.Repository<BrandCategory>().Query()
+                .Where(item => brandIds.Contains(item.BrandId))
+                .ToListAsync(cancellationToken);
+            for (var index = 0; index < brands.Length; index++)
+                records[index]["categoryIds"] = mappings.Where(item => item.BrandId == brands[index].Id)
+                    .Select(item => item.CategoryId).ToArray();
+        }
         else if (typeof(TEntity) == typeof(AppUser))
         {
             var users = entities.Cast<AppUser>().ToArray();

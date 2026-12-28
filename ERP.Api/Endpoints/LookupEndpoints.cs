@@ -10,6 +10,7 @@ public static class LookupEndpoints
     public static IEndpointRouteBuilder MapLookupEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/lookups/{resource}", GetOptions);
+        endpoints.MapGet("/lookups/brands/{brandId:long}/categories", GetBrandCategoryOptions);
         endpoints.MapGet("/administration/permissions/options", GetPermissionOptions)
             .RequireAuthorization(policy => policy.RequireRole("Super Admin"));
         endpoints.MapGet("/products/by-barcode", GetProductByBarcode);
@@ -20,7 +21,14 @@ public static class LookupEndpoints
     {
         var requiredPermissions = resource.ToLowerInvariant() switch
         {
-            "categories" or "brands" or "units" => new[] { "products.read", "products.create", "products.update" },
+            "categories" => new[]
+            {
+                "products.read", "products.create", "products.update",
+                "categories.read", "categories.create", "categories.update",
+                "subcategories.read", "subcategories.create", "subcategories.update",
+                "brands.read", "brands.create", "brands.update"
+            },
+            "brands" or "units" => new[] { "products.read", "products.create", "products.update" },
             "products" => new[] { "products.read", "sales.read", "sales.create", "purchases.read", "purchases.create" },
             "suppliers" => new[] { "suppliers.read", "purchases.read", "purchases.create" },
             "customers" => new[] { "customers.read", "sales.read", "sales.create" },
@@ -51,6 +59,26 @@ public static class LookupEndpoints
             "roles" => Results.Ok(await RoleOptions(principal, unitOfWork, cancellationToken)),
             _ => Results.NotFound()
         };
+    }
+
+    private static async Task<IResult> GetBrandCategoryOptions(
+        long brandId,
+        ClaimsPrincipal principal,
+        IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        if (!HasAnyPermission(principal, "products.read", "products.create", "products.update"))
+            return Results.Forbid();
+        if (brandId <= 0)
+            return Results.BadRequest(new { message = "A valid brand is required." });
+
+        var categories = await (from mapping in unitOfWork.Repository<BrandCategory>().Query()
+                                join category in unitOfWork.Repository<Category>().Query() on mapping.CategoryId equals category.Id
+                                where mapping.BrandId == brandId && category.IsActive
+                                orderby category.Name
+                                select new LookupItem(category.Id, category.Name))
+            .ToListAsync(cancellationToken);
+        return Results.Ok(categories);
     }
 
     private static async Task<IResult> GetPermissionOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)

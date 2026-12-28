@@ -20,6 +20,7 @@ public sealed class InventraDbContext(
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Subcategory> Subcategories => Set<Subcategory>();
     public DbSet<Brand> Brands => Set<Brand>();
+    public DbSet<BrandCategory> BrandCategories => Set<BrandCategory>();
     public DbSet<Unit> Units => Set<Unit>();
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
@@ -52,6 +53,9 @@ public sealed class InventraDbContext(
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<BrandCategory>()
+            .ToTable("brand_categories")
+            .HasKey(x => new { x.BrandId, x.CategoryId });
         ConfigureForeignKeys(modelBuilder);
         ConfigureConventions(modelBuilder);
         ConfigureStringLengths(modelBuilder);
@@ -182,6 +186,7 @@ public sealed class InventraDbContext(
     {
         modelBuilder.Entity<UserRole>().HasIndex(x => new { x.RoleId, x.UserId });
         modelBuilder.Entity<RolePermission>().HasIndex(x => new { x.PermissionId, x.RoleId });
+        modelBuilder.Entity<BrandCategory>().HasIndex(x => new { x.CategoryId, x.BrandId });
         modelBuilder.Entity<RefreshToken>().HasIndex(x => new { x.UserId, x.ExpiresAt });
         modelBuilder.Entity<RefreshToken>().HasIndex(x => x.TokenHash).IsUnique();
         modelBuilder.Entity<Product>().HasIndex(x => new { x.CategoryId, x.BrandId, x.IsActive });

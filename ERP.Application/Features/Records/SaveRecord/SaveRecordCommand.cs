@@ -40,6 +40,11 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
         return await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             entity = new RecordEntityBuilder<TEntity>(entity).WithValues(request.Body, request.Id is not null).Build();
+            if (entity is Product candidateProduct && candidateProduct.BrandId is { } brandId &&
+                !await unitOfWork.Repository<BrandCategory>().Query()
+                    .AnyAsync(item => item.BrandId == brandId && item.CategoryId == candidateProduct.CategoryId, token))
+                throw new ValidationException("The selected category is not assigned to this brand or company.");
+
             string? temporaryPassword = null;
             if (entity is AppUser user && request.Id is null)
             {
