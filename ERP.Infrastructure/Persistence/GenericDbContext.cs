@@ -41,6 +41,7 @@ public abstract class GenericDbContext<TContext>(
         var userId = currentUser.UserId;
         var auditLogs = ChangeTracker.Entries()
             .Where(entry => entry.Entity is not AuditLog &&
+                entry.Entity is not DatabaseBackupHistory &&
                 entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             .Select(entry => CreateAuditLog(entry, now, userId))
             .OfType<AuditLog>()

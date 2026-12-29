@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Inventory;
 
-public sealed record CurrentStockQuery(PageQuery Page, string? Alert) : IRequest<PageResult<Dictionary<string, object?>>>;
+public sealed record CurrentStockQuery(PageQuery Page, string? Alert, long? ProductId) : IRequest<PageResult<Dictionary<string, object?>>>;
 
 public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
     : IRequestHandler<CurrentStockQuery, PageResult<Dictionary<string, object?>>>
@@ -37,6 +37,8 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
             "out-of-stock" => items.Where(item => (decimal)item["currentStock"]! <= 0).ToList(),
             _ => items
         };
+        if (request.ProductId is long productId)
+            items = items.Where(item => Convert.ToInt64(item["productId"]) == productId).ToList();
         items = StockPageBuilder.FilterSort(items, request.Page);
         return StockPageBuilder.Paginate(items, request.Page);
     }

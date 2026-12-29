@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ERP.Domain.Entities;
 
 namespace ERP.Application.Features.Records;
@@ -17,16 +18,32 @@ internal static class RecordQuery
         where TEntity : Entity
     {
         if (string.IsNullOrWhiteSpace(search)) return query;
+        var chunks = Regex.Matches(search.Trim().ToLowerInvariant(), @"[a-z]+|\d+")
+            .Select(match => match.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (chunks.Length == 0) return query;
+
         var parameter = Expression.Parameter(typeof(TEntity), "entity");
-        Expression? combined = null;
-        foreach (var property in typeof(TEntity).GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                     .Where(property => property.PropertyType == typeof(string) && property.CanRead && !RecordMapper.IsSensitive(property)))
+        var stringProperties = typeof(TEntity).GetProperties(BindingFlags.Instance | BindingFlags.Public)
+            .Where(property => property.PropertyType == typeof(string) && property.CanRead && !RecordMapper.IsSensitive(property))
+            .ToArray();
+        if (stringProperties.Length == 0) return query;
+
+        Expression? allChunks = null;
+        foreach (var chunk in chunks)
         {
-            var member = Expression.Property(parameter, property);
-            var contains = Expression.Call(member, nameof(string.Contains), Type.EmptyTypes, Expression.Constant(search.Trim()));
-            combined = combined is null ? contains : Expression.OrElse(combined, contains);
+            Expression? chunkInAnyProperty = null;
+            foreach (var property in stringProperties)
+            {
+                var member = Expression.Property(parameter, property);
+                var lowerMember = Expression.Call(member, nameof(string.ToLower), Type.EmptyTypes);
+                var contains = Expression.Call(lowerMember, nameof(string.Contains), Type.EmptyTypes, Expression.Constant(chunk));
+                chunkInAnyProperty = chunkInAnyProperty is null ? contains : Expression.OrElse(chunkInAnyProperty, contains);
+            }
+            allChunks = allChunks is null ? chunkInAnyProperty : Expression.AndAlso(allChunks, chunkInAnyProperty!);
         }
-        return combined is null ? query : query.Where(Expression.Lambda<Func<TEntity, bool>>(combined, parameter));
+        return allChunks is null ? query : query.Where(Expression.Lambda<Func<TEntity, bool>>(allChunks, parameter));
     }
 
     public static IQueryable<TEntity> ApplyFilters<TEntity>(IQueryable<TEntity> query, IReadOnlyDictionary<string, string>? filters)

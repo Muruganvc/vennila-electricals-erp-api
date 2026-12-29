@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Data;
 using System.Text;
 using System.Text.RegularExpressions;
+using ERP.Application.Abstractions.Auditing;
+using ERP.Application.Abstractions.Persistence;
+using ERP.Domain.Entities;
 using ERP.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -10,6 +13,19 @@ namespace ERP.Api.Endpoints;
 
 public static class DatabaseBackupEndpoints
 {
+    private sealed record DatabaseBackupHistoryResponse(
+        long Id,
+        string? UserName,
+        DateTimeOffset OccurredAt,
+        string FileName,
+        string? IpAddress,
+        Guid? CorrelationId);
+    private sealed record DatabaseBackupHistoryPageResponse(
+        IReadOnlyList<DatabaseBackupHistoryResponse> Items,
+        int TotalCount,
+        int Page,
+        int PageSize);
+
     private static readonly Regex TableDefinition = new(
         @"^\s*CREATE TABLE IF NOT EXISTS\s+(?<name>[a-z_][a-z0-9_]*)\s*\(",
         RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -29,12 +45,48 @@ public static class DatabaseBackupEndpoints
         endpoints.MapGet("/administration/database-backup/restore-script", DownloadRestoreScript)
             .WithName("DownloadDatabaseRestoreScript")
             .RequireAuthorization(policy => policy.RequireRole("Super Admin"));
+        endpoints.MapGet("/administration/database-backup/history", GetDatabaseBackupHistory)
+            .WithName("GetDatabaseBackupHistory")
+            .RequireAuthorization(policy => policy.RequireRole("Super Admin"));
         return endpoints;
+    }
+
+    private static async Task<IResult> GetDatabaseBackupHistory(
+        HttpRequest request,
+        IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var page = Math.Max(1, int.TryParse(request.Query["page"], out var requestedPage) ? requestedPage : 1);
+        var pageSize = Math.Clamp(int.TryParse(request.Query["pageSize"], out var requestedSize) ? requestedSize : 25, 1, 100);
+        var query = unitOfWork.Repository<DatabaseBackupHistory>().Query();
+        var totalCount = await query.CountAsync(cancellationToken);
+        var entries = await query
+            .OrderByDescending(item => item.OccurredAt)
+            .ThenByDescending(item => item.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+        var userIds = entries.Where(item => item.UserId.HasValue).Select(item => item.UserId!.Value).Distinct().ToArray();
+        var users = userIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await unitOfWork.Repository<AppUser>().Query()
+                .Where(user => userIds.Contains(user.Id))
+                .ToDictionaryAsync(user => user.Id, user => user.DisplayName, cancellationToken);
+        var items = entries.Select(item => new DatabaseBackupHistoryResponse(
+            item.Id,
+            item.UserId is long userId ? users.GetValueOrDefault(userId) : null,
+            item.OccurredAt,
+            item.FileName,
+            item.IpAddress,
+            item.CorrelationId)).ToArray();
+        return Results.Ok(new DatabaseBackupHistoryPageResponse(items, totalCount, page, pageSize));
     }
 
     private static async Task<IResult> Download(
         HttpContext context,
         InventraDbContext database,
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUser,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -76,6 +128,7 @@ public static class DatabaseBackupEndpoints
             });
             keepFileUntilResponseCompletes = true;
             var fileName = $"inventra-erp-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.sql";
+            await RecordBackupHistoryAsync(unitOfWork, currentUser, fileName, cancellationToken);
             return Results.File(filePath, "application/sql", fileName);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -93,10 +146,29 @@ public static class DatabaseBackupEndpoints
         }
     }
 
+    private static async Task RecordBackupHistoryAsync(
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUser,
+        string fileName,
+        CancellationToken cancellationToken)
+    {
+        await unitOfWork.Repository<DatabaseBackupHistory>().AddAsync(new DatabaseBackupHistory
+        {
+            UserId = currentUser.UserId,
+            OccurredAt = DateTimeOffset.UtcNow,
+            FileName = fileName,
+            CorrelationId = currentUser.CorrelationId,
+            IpAddress = currentUser.IpAddress,
+        }, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
     private static async Task<IResult> DownloadRestoreScript(
         HttpContext context,
         InventraDbContext database,
         IWebHostEnvironment environment,
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUser,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -141,6 +213,13 @@ public static class DatabaseBackupEndpoints
             var liveTables = await ReadPublicTablesAsync(sourceDatabase, snapshot, cancellationToken);
             if (liveTables.Length == 0)
                 throw new InvalidOperationException("The PostgreSQL database has no public application tables to back up.");
+            var missingSchemaTables = liveTables
+                .Where(table => table.Equals("database_backup_history", StringComparison.OrdinalIgnoreCase)
+                    && !tables.Contains(table, StringComparer.OrdinalIgnoreCase))
+                .ToArray();
+            if (missingSchemaTables.Length > 0)
+                throw new InvalidOperationException(
+                    $"The bundled fresh-install schema is missing database table(s): {string.Join(", ", missingSchemaTables)}.");
             var unsupportedTables = liveTables.Except(tables, StringComparer.OrdinalIgnoreCase).ToArray();
             if (unsupportedTables.Length > 0)
                 throw new InvalidOperationException(
@@ -189,6 +268,7 @@ public static class DatabaseBackupEndpoints
             });
             keepFileUntilResponseCompletes = true;
             var fileName = $"inventra-erp-restore-script-{DateTime.UtcNow:yyyyMMdd-HHmmss}.sql";
+            await RecordBackupHistoryAsync(unitOfWork, currentUser, fileName, cancellationToken);
             return Results.File(filePath, "application/sql", fileName);
         }
         finally

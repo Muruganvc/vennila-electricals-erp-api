@@ -11,7 +11,7 @@ public static class InventoryEndpoints
     {
         var group = endpoints.MapGroup("/inventory");
         group.MapGet("/stock", async (HttpRequest request, ISender sender, CancellationToken token) =>
-            Results.Ok(await sender.Send(new CurrentStockQuery(ReadPageQuery(request), request.Query["alert"]), token)))
+            Results.Ok(await sender.Send(new CurrentStockQuery(ReadPageQuery(request), request.Query["alert"], ParseLong(request.Query["productId"])), token)))
             .RequireAuthorization("permission:inventory.read");
         group.MapGet("/movements", async (HttpRequest request, ISender sender, CancellationToken token) =>
             Results.Ok(await sender.Send(new StockMovementsQuery(ReadPageQuery(request), ParseLong(request.Query["productId"])), token)))

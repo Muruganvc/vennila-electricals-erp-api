@@ -389,6 +389,16 @@ public sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
     }
 }
 
+public sealed class DatabaseBackupHistoryConfiguration : IEntityTypeConfiguration<DatabaseBackupHistory>
+{
+    public void Configure(EntityTypeBuilder<DatabaseBackupHistory> builder)
+    {
+        builder.ToTable("database_backup_history");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+    }
+}
+
 public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<OutboxMessage>
 {
     public void Configure(EntityTypeBuilder<OutboxMessage> builder)
