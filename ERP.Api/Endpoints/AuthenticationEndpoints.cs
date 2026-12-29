@@ -23,7 +23,95 @@ public static class AuthenticationEndpoints
         group.MapGet("/profile", GetProfile).RequireAuthorization("permission:profile.read");
         group.MapPut("/profile", UpdateProfile).RequireAuthorization("permission:profile.update");
         group.MapPost("/change-password", ChangePassword).RequireAuthorization();
+        group.MapPost("/password-reset-request", RequestPasswordReset).AllowAnonymous();
+        group.MapGet("/password-reset-requests", ListPasswordResetRequests)
+            .RequireAuthorization(policy => policy.RequireRole("Super Admin", "Admin"));
+        group.MapPost("/password-reset/{userId:long}", ResetPasswordForUser)
+            .RequireAuthorization(policy => policy.RequireRole("Super Admin", "Admin"));
         return group;
+    }
+
+    private static async Task<IResult> ListPasswordResetRequests(
+        IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var requests = await unitOfWork.Repository<PasswordResetRequest>().Query()
+            .Where(item => item.Status == "Pending")
+            .OrderByDescending(item => item.RequestedAt)
+            .ToListAsync(cancellationToken);
+        var userIds = requests.Select(item => item.UserId).Distinct().ToArray();
+        var users = await unitOfWork.Repository<AppUser>().Query()
+            .Where(user => userIds.Contains(user.Id))
+            .ToDictionaryAsync(user => user.Id, user => new { user.DisplayName, user.Email }, cancellationToken);
+        var items = requests.Select(item => new
+        {
+            item.Id,
+            item.UserId,
+            userName = users.GetValueOrDefault(item.UserId)?.DisplayName,
+            email = users.GetValueOrDefault(item.UserId)?.Email,
+            item.RequestedAt,
+            item.Status,
+        });
+        return Results.Ok(items);
+    }
+
+    private static async Task<IResult> RequestPasswordReset(
+        PasswordResetRequestRequest request,
+        IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var email = request.Email?.Trim();
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var user = await unitOfWork.Repository<AppUser>().Query(asNoTracking: false)
+                .FirstOrDefaultAsync(item => item.Email.ToLower() == email.ToLower(), cancellationToken);
+            if (user is not null)
+            {
+                var alreadyPending = await unitOfWork.Repository<PasswordResetRequest>().Query()
+                    .AnyAsync(item => item.UserId == user.Id && item.Status == "Pending", cancellationToken);
+                if (!alreadyPending)
+                    await unitOfWork.Repository<PasswordResetRequest>().AddAsync(new PasswordResetRequest
+                    {
+                        UserId = user.Id,
+                        RequestedAt = DateTimeOffset.UtcNow,
+                        Status = "Pending",
+                    }, cancellationToken);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+        }
+        return Results.Ok(new { message = "If the account exists, a password reset request was sent to the administrator." });
+    }
+
+    private static async Task<IResult> ResetPasswordForUser(
+        long userId,
+        ClaimsPrincipal principal,
+        IUnitOfWork unitOfWork,
+        IPasswordHasher<AppUser> passwordHasher,
+        CancellationToken cancellationToken)
+    {
+        var user = await unitOfWork.Repository<AppUser>().Query(asNoTracking: false)
+            .FirstOrDefaultAsync(item => item.Id == userId, cancellationToken);
+        if (user is null)
+            return Results.NotFound();
+        var localPart = user.Email.Split('@', 2)[0].Trim();
+        if (string.IsNullOrWhiteSpace(localPart))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["User email is invalid."] });
+        var defaultPassword = $"${localPart}$";
+        user.PasswordHash = passwordHasher.HashPassword(user, defaultPassword);
+        unitOfWork.Repository<AppUser>().Update(user);
+        var requests = await unitOfWork.Repository<PasswordResetRequest>().Query(asNoTracking: false)
+            .Where(item => item.UserId == userId && item.Status == "Pending")
+            .ToListAsync(cancellationToken);
+        long? handledBy = TryUserId(principal, out var actorId) ? actorId : (long?)null;
+        foreach (var request in requests)
+        {
+            request.Status = "Handled";
+            request.HandledAt = DateTimeOffset.UtcNow;
+            request.HandledBy = handledBy;
+            unitOfWork.Repository<PasswordResetRequest>().Update(request);
+        }
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return Results.Ok(new { defaultPassword });
     }
 
     private static async Task<IResult> Login(
@@ -216,6 +304,7 @@ public static class AuthenticationEndpoints
         long.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? principal.FindFirstValue("sub"), out userId);
 
     public sealed record LoginRequest(string Email, string Password);
+    public sealed record PasswordResetRequestRequest(string Email);
     public sealed record ProfileUpdateRequest(string DisplayName);
     public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
     private sealed record AuthSession(string AccessToken, DateTimeOffset ExpiresAt, AuthUser User);

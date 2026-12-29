@@ -48,6 +48,7 @@ public sealed class InventraDbContext(
     public DbSet<CustomerPaymentAllocation> CustomerPaymentAllocations => Set<CustomerPaymentAllocation>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<DatabaseBackupHistory> DatabaseBackupHistories => Set<DatabaseBackupHistory>();
+    public DbSet<PasswordResetRequest> PasswordResetRequests => Set<PasswordResetRequest>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<InvoiceNumberSequence> InvoiceNumberSequences => Set<InvoiceNumberSequence>();
 
@@ -130,6 +131,7 @@ public sealed class InventraDbContext(
 
         modelBuilder.Entity<AuditLog>().Property(x => x.Id).UseIdentityAlwaysColumn();
         modelBuilder.Entity<DatabaseBackupHistory>().Property(x => x.Id).UseIdentityAlwaysColumn();
+        modelBuilder.Entity<PasswordResetRequest>().Property(x => x.Id).UseIdentityAlwaysColumn();
         modelBuilder.Entity<CompanyProfile>().Property(x => x.IsSingleton).HasDefaultValue(true);
         modelBuilder.Entity<CompanyProfile>().Property(x => x.InvoicePrefix).HasDefaultValue("INV");
         modelBuilder.Entity<CompanyProfile>().Property(x => x.ReceiptWidthMm).HasDefaultValue((short)80);
@@ -208,6 +210,7 @@ public sealed class InventraDbContext(
         modelBuilder.Entity<CustomerPaymentAllocation>().HasIndex(x => x.SalesInvoiceId);
         modelBuilder.Entity<AuditLog>().HasIndex(x => new { x.EntityType, x.EntityId, x.OccurredAt });
         modelBuilder.Entity<DatabaseBackupHistory>().HasIndex(x => x.OccurredAt);
+        modelBuilder.Entity<PasswordResetRequest>().HasIndex(x => new { x.Status, x.RequestedAt });
         modelBuilder.Entity<OutboxMessage>().HasIndex(x => new { x.NextAttemptAt, x.OccurredAt }).HasFilter("processed_at IS NULL");
     }
 
@@ -222,6 +225,7 @@ public sealed class InventraDbContext(
             [typeof(CompanyProfile)] = new() { ["LegalName"] = 200, ["BusinessName"] = 200, ["Gstin"] = 15, ["Phone"] = 32, ["Email"] = 320, ["Address"] = 1000, ["InvoicePrefix"] = 20, ["CurrencyCode"] = 3 },
             [typeof(AppSetting)] = new() { ["SettingKey"] = 160, ["Description"] = 1000 },
             [typeof(DatabaseBackupHistory)] = new() { ["FileName"] = 260, ["IpAddress"] = 64 },
+            [typeof(PasswordResetRequest)] = new() { ["Status"] = 24 },
             [typeof(Category)] = new() { ["Code"] = 32, ["Name"] = 100, ["Description"] = 1000 },
             [typeof(Subcategory)] = new() { ["Name"] = 100, ["Description"] = 1000 },
             [typeof(Brand)] = new() { ["Name"] = 160, ["CompanyName"] = 200, ["ContactNumber"] = 32 },

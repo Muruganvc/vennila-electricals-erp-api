@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 using ERP.Application.Abstractions.Persistence;
 using ERP.Domain.Entities;
@@ -52,7 +51,7 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                     ? passwordValue.GetString()
                     : null;
                 if (string.IsNullOrWhiteSpace(requestedPassword))
-                    temporaryPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).TrimEnd('=') + "A1!";
+                    temporaryPassword = BuildDefaultUserPassword(user.Email);
                 else if (requestedPassword.Length < 12 || requestedPassword.Length > 256)
                     throw new ValidationException("The initial password must be between 12 and 256 characters.");
                 user.PasswordHash = passwordHasher.HashPassword(user, requestedPassword ?? temporaryPassword!);
@@ -72,6 +71,14 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 result["temporaryPassword"] = temporaryPassword;
             return result;
         }, cancellationToken);
+    }
+
+    private static string BuildDefaultUserPassword(string email)
+    {
+        var localPart = email.Split('@', 2)[0].Trim();
+        if (string.IsNullOrWhiteSpace(localPart))
+            throw new ValidationException("A valid email address is required to generate the initial password.");
+        return $"${localPart}$";
     }
 
     private static bool TryReadOpeningStock(JsonElement body, out decimal value)
