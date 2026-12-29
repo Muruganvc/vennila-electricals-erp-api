@@ -18,7 +18,8 @@ public sealed class JwtTokenService(IConfiguration configuration)
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(ClaimTypes.Name, user.DisplayName),
-            new(JwtRegisteredClaimNames.Email, user.Email)
+            new(JwtRegisteredClaimNames.Email, user.Email),
+            new("must_change_password", user.MustChangePassword.ToString().ToLowerInvariant())
         };
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role.Name)));
         claims.AddRange(permissions.Select(permission => new Claim("permission", permission.PermissionKey)));

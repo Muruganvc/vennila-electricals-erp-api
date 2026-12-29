@@ -160,7 +160,7 @@ internal static class RecordMapper
     private static readonly JsonNamingPolicy NamingPolicy = JsonNamingPolicy.CamelCase;
     private static readonly HashSet<string> ExcludedProperties = new(StringComparer.OrdinalIgnoreCase)
     {
-        "PasswordHash", "TokenHash", "PayloadJson", "SettingValue", "CreatedBy", "ModifiedBy", "IsSingleton"
+        "PasswordHash", "MustChangePassword", "TokenHash", "PayloadJson", "SettingValue", "CreatedBy", "ModifiedBy", "IsSingleton"
     };
 
     public static Dictionary<string, object?> ToRecord<TEntity>(TEntity entity) where TEntity : Entity

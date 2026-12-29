@@ -142,7 +142,7 @@ public sealed class SaveRecordValidator<TEntity> : AbstractValidator<SaveRecordC
         [typeof(Permission)] = ["key", "name", "category"],
         [typeof(AppSetting)] = ["key", "value"],
         [typeof(AppUser)] = ["userName", "displayName", "email", "roleIds"],
-        [typeof(CompanyProfile)] = ["companyName", "legalName", "invoicePrefix", "receiptPaperWidth"]
+        [typeof(CompanyProfile)] = ["companyName", "legalName", "phone", "invoicePrefix", "receiptPaperWidth"]
     };
 
     public SaveRecordValidator()

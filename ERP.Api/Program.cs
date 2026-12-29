@@ -103,6 +103,25 @@ app.UseRouting();
 app.UseCors("Angular");
 app.UseRateLimiter();
 app.UseAuthentication();
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value;
+    var allowedWhilePasswordChangeRequired = string.Equals(path, "/api/auth/login", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/api/auth/refresh", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/api/auth/logout", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/api/auth/change-password", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/api/auth/password-reset-request", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/api/database-info", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/api/guest-orders/pending-count", StringComparison.OrdinalIgnoreCase);
+    if (context.User.HasClaim("must_change_password", "true") && !allowedWhilePasswordChangeRequired)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { error = "password_change_required" });
+        return;
+    }
+
+    await next();
+});
 app.UseAuthorization();
 
 app.MapOpenApi();

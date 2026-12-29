@@ -18,18 +18,28 @@ internal static class RecordRelationships
         if (entity is AppUser user && TryReadIds(body, "roleIds", out var roleIds))
         {
             var repository = unitOfWork.Repository<UserRole>();
-            foreach (var existing in await repository.GetListByIdAsync(item => item.UserId == user.Id, cancellationToken))
-                repository.Remove(existing);
-            await repository.AddRangeAsync(roleIds.Select(roleId => new UserRole { UserId = user.Id, RoleId = roleId }), cancellationToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            var existing = await repository.GetListByIdAsync(item => item.UserId == user.Id, cancellationToken);
+            var existingRoleIds = existing.Select(item => item.RoleId).ToHashSet();
+            var requestedRoleIds = roleIds.ToHashSet();
+            foreach (var removed in existing.Where(item => !requestedRoleIds.Contains(item.RoleId)))
+                repository.Remove(removed);
+            await repository.AddRangeAsync(requestedRoleIds.Except(existingRoleIds)
+                .Select(roleId => new UserRole { UserId = user.Id, RoleId = roleId }), cancellationToken);
+            if (existingRoleIds.Except(requestedRoleIds).Any() || requestedRoleIds.Except(existingRoleIds).Any())
+                await unitOfWork.SaveChangesAsync(cancellationToken);
         }
         else if (entity is Role role && TryReadIds(body, "permissionIds", out var permissionIds))
         {
             var repository = unitOfWork.Repository<RolePermission>();
-            foreach (var existing in await repository.GetListByIdAsync(item => item.RoleId == role.Id, cancellationToken))
-                repository.Remove(existing);
-            await repository.AddRangeAsync(permissionIds.Select(permissionId => new RolePermission { RoleId = role.Id, PermissionId = permissionId }), cancellationToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            var existing = await repository.GetListByIdAsync(item => item.RoleId == role.Id, cancellationToken);
+            var existingPermissionIds = existing.Select(item => item.PermissionId).ToHashSet();
+            var requestedPermissionIds = permissionIds.ToHashSet();
+            foreach (var removed in existing.Where(item => !requestedPermissionIds.Contains(item.PermissionId)))
+                repository.Remove(removed);
+            await repository.AddRangeAsync(requestedPermissionIds.Except(existingPermissionIds)
+                .Select(permissionId => new RolePermission { RoleId = role.Id, PermissionId = permissionId }), cancellationToken);
+            if (existingPermissionIds.Except(requestedPermissionIds).Any() || requestedPermissionIds.Except(existingPermissionIds).Any())
+                await unitOfWork.SaveChangesAsync(cancellationToken);
         }
         else if (entity is Brand brand && TryReadCategoryIds(body, out var categoryIds))
         {
@@ -45,14 +55,18 @@ internal static class RecordRelationships
                 throw new ValidationException("Categories assigned to existing products cannot be removed from this brand.");
 
             var repository = unitOfWork.Repository<BrandCategory>();
-            foreach (var existing in await repository.GetListByIdAsync(item => item.BrandId == brand.Id, cancellationToken))
-                repository.Remove(existing);
-            await repository.AddRangeAsync(categoryIds.Select(categoryId => new BrandCategory
+            var existing = await repository.GetListByIdAsync(item => item.BrandId == brand.Id, cancellationToken);
+            var existingCategoryIds = existing.Select(item => item.CategoryId).ToHashSet();
+            var requestedCategoryIds = categoryIds.ToHashSet();
+            foreach (var removed in existing.Where(item => !requestedCategoryIds.Contains(item.CategoryId)))
+                repository.Remove(removed);
+            await repository.AddRangeAsync(requestedCategoryIds.Except(existingCategoryIds).Select(categoryId => new BrandCategory
             {
                 BrandId = brand.Id,
                 CategoryId = categoryId
             }), cancellationToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (existingCategoryIds.Except(requestedCategoryIds).Any() || requestedCategoryIds.Except(existingCategoryIds).Any())
+                await unitOfWork.SaveChangesAsync(cancellationToken);
         }
     }
 

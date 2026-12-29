@@ -443,7 +443,8 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
                 ["quantityUnit"] = line.QuantityUnitSnapshot,
                 ["brandId"] = product?.BrandId, ["brandName"] = brand?.Name, ["companyName"] = brand?.CompanyName,
                 ["quantity"] = line.Quantity, ["rate"] = line.SellingPrice, ["sellingPrice"] = line.SellingPrice,
-                ["discountPercentage"] = line.DiscountPercentage, ["gstPercentage"] = line.GstPercentage
+                ["discountPercentage"] = line.DiscountPercentage, ["gstPercentage"] = line.GstPercentage,
+                ["taxAmount"] = line.TaxAmount
             };
         }).ToArray()
     };

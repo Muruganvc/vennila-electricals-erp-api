@@ -126,6 +126,8 @@ public sealed class InventraDbContext(
                     builder.Property(property.Name).HasDefaultValue(1L).IsConcurrencyToken();
                 if (property.Name == "IsActive")
                     builder.Property(property.Name).HasDefaultValue(true);
+                if (property.Name == "MustChangePassword")
+                    builder.Property(property.Name).HasDefaultValue(false);
             }
         }
 

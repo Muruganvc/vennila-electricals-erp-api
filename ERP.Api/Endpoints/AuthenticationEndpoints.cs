@@ -98,7 +98,13 @@ public static class AuthenticationEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["User email is invalid."] });
         var defaultPassword = $"${localPart}$";
         user.PasswordHash = passwordHasher.HashPassword(user, defaultPassword);
+        user.MustChangePassword = true;
         unitOfWork.Repository<AppUser>().Update(user);
+        var refreshTokens = await unitOfWork.Repository<RefreshToken>().Query(asNoTracking: false)
+            .Where(item => item.UserId == userId && item.RevokedAt == null)
+            .ToListAsync(cancellationToken);
+        foreach (var token in refreshTokens)
+            token.RevokedAt = DateTimeOffset.UtcNow;
         var requests = await unitOfWork.Repository<PasswordResetRequest>().Query(asNoTracking: false)
             .Where(item => item.UserId == userId && item.Status == "Pending")
             .ToListAsync(cancellationToken);
@@ -222,7 +228,8 @@ public static class AuthenticationEndpoints
     }
 
     private static async Task<IResult> ChangePassword(ChangePasswordRequest request, ClaimsPrincipal principal,
-        IUnitOfWork unitOfWork, IPasswordHasher<AppUser> passwordHasher, CancellationToken cancellationToken)
+        IUnitOfWork unitOfWork, IPasswordHasher<AppUser> passwordHasher, JwtTokenService tokenService,
+        CancellationToken cancellationToken)
     {
         if (!TryUserId(principal, out var userId))
             return Results.Unauthorized();
@@ -234,9 +241,10 @@ public static class AuthenticationEndpoints
         if (passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword) == PasswordVerificationResult.Failed)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["currentPassword"] = ["The current password is incorrect."] });
         user.PasswordHash = passwordHasher.HashPassword(user, request.NewPassword);
+        user.MustChangePassword = false;
         unitOfWork.Repository<AppUser>().Update(user);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return Results.NoContent();
+        return Results.Ok(await CreateSessionAsync(user, unitOfWork, tokenService, cancellationToken));
     }
 
     private static async Task<AuthSession> CreateSessionAsync(AppUser user, IUnitOfWork unitOfWork,
@@ -252,7 +260,8 @@ public static class AuthenticationEndpoints
             .Where(item => permissionIds.Contains(item.Id)).ToListAsync(cancellationToken);
         var token = tokenService.Create(user, roles, permissions);
         return new AuthSession(token.Token, token.ExpiresAt, new AuthUser(user.Id, user.DisplayName, user.Email,
-            roles.Select(item => item.Name).ToArray(), permissions.Select(item => item.PermissionKey).ToArray()));
+            roles.Select(item => item.Name).ToArray(), permissions.Select(item => item.PermissionKey).ToArray()),
+            user.MustChangePassword);
     }
 
     private static async Task RotateRefreshTokenAsync(long userId, RefreshToken? previous, HttpContext context,
@@ -307,6 +316,6 @@ public static class AuthenticationEndpoints
     public sealed record PasswordResetRequestRequest(string Email);
     public sealed record ProfileUpdateRequest(string DisplayName);
     public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
-    private sealed record AuthSession(string AccessToken, DateTimeOffset ExpiresAt, AuthUser User);
+    private sealed record AuthSession(string AccessToken, DateTimeOffset ExpiresAt, AuthUser User, bool MustChangePassword);
     private sealed record AuthUser(long Id, string DisplayName, string Email, IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions);
 }
