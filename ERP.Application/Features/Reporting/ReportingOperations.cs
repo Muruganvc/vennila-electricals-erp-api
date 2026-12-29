@@ -47,7 +47,9 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             "customer-outstanding" => await OutstandingRows(unitOfWork, true, cancellationToken),
             _ => []
         };
-        var totals = rows.SelectMany(row => row).Where(pair => pair.Value is decimal or int or long)
+        var totals = rows.SelectMany(row => row)
+            .Where(pair => !pair.Key.EndsWith("Id", StringComparison.OrdinalIgnoreCase)
+                && (pair.Value is decimal or int or long))
             .GroupBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Sum(pair => Convert.ToDecimal(pair.Value, System.Globalization.CultureInfo.InvariantCulture)), StringComparer.OrdinalIgnoreCase);
         return new ReportResult(DateTimeOffset.UtcNow, rows, totals);
@@ -74,7 +76,8 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
                 ["customerName"] = invoice.CustomerId is { } customerId ? customers.GetValueOrDefault(customerId, "Walk-in") : "Walk-in",
                 ["categoryName"] = firstProduct is null ? string.Empty : categories.GetValueOrDefault(firstProduct.CategoryId, string.Empty),
                 ["brandName"] = firstProduct?.BrandId is { } brandId ? brands.GetValueOrDefault(brandId, string.Empty) : string.Empty,
-                ["totalAmount"] = invoice.TotalAmount, ["gstAmount"] = invoice.TaxAmount,
+                ["gstAmount"] = invoice.TaxAmount, ["amount"] = invoice.TotalAmount - invoice.TaxAmount,
+                ["totalAmount"] = invoice.TotalAmount,
                 ["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paidAmount, invoice.TotalAmount)
             };
         }).ToList();
