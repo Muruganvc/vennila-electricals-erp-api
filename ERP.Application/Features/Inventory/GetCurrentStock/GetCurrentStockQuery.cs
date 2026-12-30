@@ -40,16 +40,19 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
                 on product.UnitId equals unit.Id
             join balance in balancesByProduct on product.Id equals balance.ProductId into productBalances
             from balance in productBalances.DefaultIfEmpty()
+            orderby product.Id
             select new CurrentStockRow(
                 product.Id,
                 product.ProductCode,
                 product.ProductName,
                 category.Name,
                 unit.Name,
-                balance == null ? product.OpeningStock : balance.Quantity ?? product.OpeningStock,
-                product.MinimumStock,
+                (balance == null ? (decimal?)null : balance.Quantity)
+                    ?? (decimal?)product.OpeningStock
+                    ?? 0m,
+                (decimal?)product.MinimumStock ?? 0m,
                 product.MaximumStock,
-                product.PurchasePrice);
+                (decimal?)product.PurchasePrice ?? 0m);
         var alert = request.Alert?.ToLowerInvariant();
         var hasClientFilters = !string.IsNullOrWhiteSpace(request.Page.Search)
             || request.Page.Filters is { Count: > 0 }
@@ -60,7 +63,7 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
         if (!hasClientFilters)
         {
             var totalCount = await stockRows.CountAsync(cancellationToken);
-            var pageRows = await stockRows.OrderBy(item => item.Id)
+            var pageRows = await stockRows
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
