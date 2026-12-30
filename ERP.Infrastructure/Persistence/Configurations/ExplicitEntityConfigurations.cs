@@ -192,26 +192,6 @@ public sealed class LeaveTypeConfiguration : IEntityTypeConfiguration<LeaveType>
     }
 }
 
-public sealed class AttendanceSettingsConfiguration : IEntityTypeConfiguration<AttendanceSettings>
-{
-    public void Configure(EntityTypeBuilder<AttendanceSettings> builder)
-    {
-        builder.ToTable("attendance_settings");
-        builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).HasColumnName("id");
-    }
-}
-
-public sealed class AttendanceRecordConfiguration : IEntityTypeConfiguration<AttendanceRecord>
-{
-    public void Configure(EntityTypeBuilder<AttendanceRecord> builder)
-    {
-        builder.ToTable("attendance_records");
-        builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).HasColumnName("id");
-    }
-}
-
 public sealed class LeaveRequestConfiguration : IEntityTypeConfiguration<LeaveRequest>
 {
     public void Configure(EntityTypeBuilder<LeaveRequest> builder)

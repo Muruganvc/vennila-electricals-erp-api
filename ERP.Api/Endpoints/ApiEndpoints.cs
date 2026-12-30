@@ -49,7 +49,7 @@ public static class ApiEndpoints
         api.MapGet("/company-profile", GetCompanyProfile).WithName("GetCompanyProfile").RequireAuthorization("permission:settings.read");
         api.MapPut("/company-profile", UpdateCompanyProfile).WithName("UpdateCompanyProfile").RequireAuthorization("permission:settings.update");
         api.MapInventoryEndpoints();
-        api.MapAttendanceEndpoints();
+        api.MapWorkforceRequestEndpoints();
         api.MapCommerceEndpoints();
         api.MapGuestOrderEndpoints();
         api.MapReportingEndpoints();

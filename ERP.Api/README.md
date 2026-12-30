@@ -45,7 +45,7 @@ psql --host <host> --username <user> --dbname <empty-database> --set ON_ERROR_ST
 
 ## Database updates
 
-For an existing PostgreSQL database, review the release-specific migration files in the repository-level `Database` directory and apply only the required migrations, in date order, after taking and verifying a backup. Current migrations include `20261227_sales_invoice_free_text_items.sql`, `20261228_brand_category_mapping.sql`, `20261229_force_password_change.sql`, `20261230_api_list_performance_indexes.sql`, and `20261230_employee_attendance.sql`. New databases receive these changes through the consolidated fresh-install script; do not apply the migrations to a fresh database.
+For an existing PostgreSQL database, review the release-specific migration files in the repository-level `Database` directory and apply only the required migrations, in date order, after taking and verifying a backup. Current migrations include `20261227_sales_invoice_free_text_items.sql`, `20261228_brand_category_mapping.sql`, `20261229_force_password_change.sql`, `20261230_api_list_performance_indexes.sql`, `20261230_employee_attendance.sql`, and `20261230_remove_attendance.sql`. The attendance removal migration permanently deletes attendance records and permissions and drops attendance tables. New databases receive the current schema through the consolidated fresh-install script; do not apply the migrations to a fresh database.
 
 ## Project and package versions
 

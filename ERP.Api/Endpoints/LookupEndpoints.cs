@@ -43,7 +43,7 @@ public static class LookupEndpoints
             "customer-payment-invoices" => new[] { "sales.read", "customer-payments.create" },
             "purchase-invoices" => new[] { "purchases.read", "purchases.return", "supplier-payments.create" },
             "stock-locations" => new[] { "inventory.read", "inventory.transfer" },
-            "employees" => new[] { "employees.read", "attendance.read", "attendance.mark" },
+            "employees" => new[] { "employees.read" },
             "leave-types" => new[] { "leave-types.read", "leave.apply", "leave-types.create", "leave-types.update" },
             "employee-users" => new[] { "employees.read", "employees.create", "employees.update" },
             "roles" => new[] { "roles.read", "users.create", "users.update" },

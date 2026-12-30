@@ -27,8 +27,6 @@ public sealed class InventraDbContext(
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Employee> Employees => Set<Employee>();
     public DbSet<LeaveType> LeaveTypes => Set<LeaveType>();
-    public DbSet<AttendanceSettings> AttendanceSettings => Set<AttendanceSettings>();
-    public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
     public DbSet<LeaveRequest> LeaveRequests => Set<LeaveRequest>();
     public DbSet<PermissionRequest> PermissionRequests => Set<PermissionRequest>();
     public DbSet<Product> Products => Set<Product>();
@@ -183,8 +181,6 @@ public sealed class InventraDbContext(
         modelBuilder.Entity<Employee>().HasIndex(x => x.EmployeeCode).IsUnique();
         modelBuilder.Entity<Employee>().HasIndex(x => x.UserId).IsUnique().HasFilter("user_id IS NOT NULL");
         modelBuilder.Entity<LeaveType>().HasIndex(x => x.Code).IsUnique();
-        modelBuilder.Entity<AttendanceRecord>().HasIndex(x => new { x.EmployeeId, x.WorkDate }).IsUnique();
-        modelBuilder.Entity<AttendanceRecord>().HasIndex(x => new { x.WorkDate, x.EmployeeId });
         modelBuilder.Entity<LeaveRequest>().HasIndex(x => new { x.EmployeeId, x.StartDate, x.EndDate });
         modelBuilder.Entity<LeaveRequest>().HasIndex(x => new { x.Status, x.StartDate });
         modelBuilder.Entity<PermissionRequest>().HasIndex(x => new { x.EmployeeId, x.StartsAt });
@@ -247,8 +243,6 @@ public sealed class InventraDbContext(
             [typeof(Permission)] = new() { ["PermissionKey"] = 160, ["Name"] = 160, ["Category"] = 100, ["Description"] = 500 },
             [typeof(Employee)] = new() { ["EmployeeCode"] = 40, ["Name"] = 200, ["Email"] = 320, ["Phone"] = 32, ["Department"] = 120, ["Designation"] = 120 },
             [typeof(LeaveType)] = new() { ["Code"] = 40, ["Name"] = 100 },
-            [typeof(AttendanceSettings)] = new() { ["TimeZoneId"] = 100, ["WorkingDays"] = 200 },
-            [typeof(AttendanceRecord)] = new() { ["Status"] = 24, ["Note"] = 1000, ["Source"] = 24 },
             [typeof(LeaveRequest)] = new() { ["HalfDayPart"] = 16, ["Reason"] = 1000, ["Status"] = 24, ["ReviewNote"] = 1000 },
             [typeof(PermissionRequest)] = new() { ["Reason"] = 1000, ["Status"] = 24, ["ReviewNote"] = 1000 },
             [typeof(RefreshToken)] = new() { ["CreatedByIp"] = 64 },
@@ -329,12 +323,6 @@ public sealed class InventraDbContext(
             table.HasCheckConstraint("ck_stock_transfers_locations", "from_location_id <> to_location_id");
         });
         modelBuilder.Entity<StockBalance>().ToTable("stock_balances", table => table.HasCheckConstraint("ck_stock_balances_quantity", "quantity >= 0"));
-        modelBuilder.Entity<AttendanceRecord>().ToTable("attendance_records", table =>
-        {
-            table.HasCheckConstraint("ck_attendance_records_status", "status IN ('Present','Absent','Leave','Half day')");
-            table.HasCheckConstraint("ck_attendance_records_source", "source IN ('Self','Manual')");
-            table.HasCheckConstraint("ck_attendance_records_times", "check_out_at IS NULL OR check_in_at IS NOT NULL AND check_out_at >= check_in_at");
-        });
         modelBuilder.Entity<LeaveRequest>().ToTable("leave_requests", table =>
         {
             table.HasCheckConstraint("ck_leave_requests_status", "status IN ('Pending','Approved','Rejected','Cancelled')");

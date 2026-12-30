@@ -1,6 +1,6 @@
 using ERP.Application.Behaviors;
 using ERP.Application.Features.Records;
-using ERP.Application.Features.Attendance;
+using ERP.Application.Features.Workforce;
 using ERP.Domain.Entities;
 using FluentValidation;
 using Microsoft.AspNetCore.Identity;
@@ -35,7 +35,7 @@ public static class DependencyInjection
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
         services.AddTransient(typeof(IValidator<>), typeof(SaveRecordValidator<>));
         services.AddScoped<IPasswordHasher<AppUser>, PasswordHasher<AppUser>>();
-        services.AddScoped<IAttendanceService, AttendanceService>();
+        services.AddScoped<IWorkforceRequestService, WorkforceRequestService>();
         return services;
     }
 
