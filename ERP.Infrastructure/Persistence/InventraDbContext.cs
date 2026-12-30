@@ -25,6 +25,12 @@ public sealed class InventraDbContext(
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Employee> Employees => Set<Employee>();
+    public DbSet<LeaveType> LeaveTypes => Set<LeaveType>();
+    public DbSet<AttendanceSettings> AttendanceSettings => Set<AttendanceSettings>();
+    public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
+    public DbSet<LeaveRequest> LeaveRequests => Set<LeaveRequest>();
+    public DbSet<PermissionRequest> PermissionRequests => Set<PermissionRequest>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductImage> ProductImages => Set<ProductImage>();
     public DbSet<StockLocation> StockLocations => Set<StockLocation>();
@@ -76,7 +82,9 @@ public sealed class InventraDbContext(
             ["ProductImageId"] = typeof(ProductImage), ["StockLocationId"] = typeof(StockLocation),
             ["FromLocationId"] = typeof(StockLocation), ["ToLocationId"] = typeof(StockLocation),
             ["StockTransferId"] = typeof(StockTransfer), ["SupplierId"] = typeof(Supplier),
-            ["CustomerId"] = typeof(Customer), ["PurchaseInvoiceId"] = typeof(PurchaseInvoice),
+            ["CustomerId"] = typeof(Customer), ["ReviewedBy"] = typeof(AppUser),
+            ["PurchaseInvoiceId"] = typeof(PurchaseInvoice),
+            ["EmployeeId"] = typeof(Employee), ["LeaveTypeId"] = typeof(LeaveType),
             ["PurchaseInvoiceLineId"] = typeof(PurchaseInvoiceLine), ["SalesInvoiceId"] = typeof(SalesInvoice),
             ["SalesInvoiceLineId"] = typeof(SalesInvoiceLine), ["GuestOrderId"] = typeof(GuestOrder),
             ["PurchaseReturnId"] = typeof(PurchaseReturn),
@@ -172,6 +180,15 @@ public sealed class InventraDbContext(
         modelBuilder.Entity<Unit>().HasIndex(x => x.Abbreviation).IsUnique();
         modelBuilder.Entity<Supplier>().HasIndex(x => x.Code).IsUnique();
         modelBuilder.Entity<Customer>().HasIndex(x => x.Code).IsUnique();
+        modelBuilder.Entity<Employee>().HasIndex(x => x.EmployeeCode).IsUnique();
+        modelBuilder.Entity<Employee>().HasIndex(x => x.UserId).IsUnique().HasFilter("user_id IS NOT NULL");
+        modelBuilder.Entity<LeaveType>().HasIndex(x => x.Code).IsUnique();
+        modelBuilder.Entity<AttendanceRecord>().HasIndex(x => new { x.EmployeeId, x.WorkDate }).IsUnique();
+        modelBuilder.Entity<AttendanceRecord>().HasIndex(x => new { x.WorkDate, x.EmployeeId });
+        modelBuilder.Entity<LeaveRequest>().HasIndex(x => new { x.EmployeeId, x.StartDate, x.EndDate });
+        modelBuilder.Entity<LeaveRequest>().HasIndex(x => new { x.Status, x.StartDate });
+        modelBuilder.Entity<PermissionRequest>().HasIndex(x => new { x.EmployeeId, x.StartsAt });
+        modelBuilder.Entity<PermissionRequest>().HasIndex(x => new { x.Status, x.StartsAt });
         modelBuilder.Entity<Product>().HasIndex(x => x.ProductCode).IsUnique();
         modelBuilder.Entity<Product>().HasIndex(x => x.Barcode).IsUnique().HasFilter("barcode IS NOT NULL");
         modelBuilder.Entity<ProductImage>().HasIndex(x => x.ProductId).IsUnique().HasFilter("is_primary");
@@ -228,6 +245,12 @@ public sealed class InventraDbContext(
             [typeof(AppUser)] = new() { ["UserName"] = 64, ["DisplayName"] = 160, ["Email"] = 320, ["PasswordHash"] = 512 },
             [typeof(Role)] = new() { ["Code"] = 40, ["Name"] = 100, ["Description"] = 500 },
             [typeof(Permission)] = new() { ["PermissionKey"] = 160, ["Name"] = 160, ["Category"] = 100, ["Description"] = 500 },
+            [typeof(Employee)] = new() { ["EmployeeCode"] = 40, ["Name"] = 200, ["Email"] = 320, ["Phone"] = 32, ["Department"] = 120, ["Designation"] = 120 },
+            [typeof(LeaveType)] = new() { ["Code"] = 40, ["Name"] = 100 },
+            [typeof(AttendanceSettings)] = new() { ["TimeZoneId"] = 100, ["WorkingDays"] = 200 },
+            [typeof(AttendanceRecord)] = new() { ["Status"] = 24, ["Note"] = 1000, ["Source"] = 24 },
+            [typeof(LeaveRequest)] = new() { ["HalfDayPart"] = 16, ["Reason"] = 1000, ["Status"] = 24, ["ReviewNote"] = 1000 },
+            [typeof(PermissionRequest)] = new() { ["Reason"] = 1000, ["Status"] = 24, ["ReviewNote"] = 1000 },
             [typeof(RefreshToken)] = new() { ["CreatedByIp"] = 64 },
             [typeof(CompanyProfile)] = new() { ["LegalName"] = 200, ["BusinessName"] = 200, ["Gstin"] = 15, ["Phone"] = 32, ["Email"] = 320, ["Address"] = 1000, ["InvoicePrefix"] = 20, ["CurrencyCode"] = 3 },
             [typeof(AppSetting)] = new() { ["SettingKey"] = 160, ["Description"] = 1000 },
@@ -306,6 +329,23 @@ public sealed class InventraDbContext(
             table.HasCheckConstraint("ck_stock_transfers_locations", "from_location_id <> to_location_id");
         });
         modelBuilder.Entity<StockBalance>().ToTable("stock_balances", table => table.HasCheckConstraint("ck_stock_balances_quantity", "quantity >= 0"));
+        modelBuilder.Entity<AttendanceRecord>().ToTable("attendance_records", table =>
+        {
+            table.HasCheckConstraint("ck_attendance_records_status", "status IN ('Present','Absent','Leave','Half day')");
+            table.HasCheckConstraint("ck_attendance_records_source", "source IN ('Self','Manual')");
+            table.HasCheckConstraint("ck_attendance_records_times", "check_out_at IS NULL OR check_in_at IS NOT NULL AND check_out_at >= check_in_at");
+        });
+        modelBuilder.Entity<LeaveRequest>().ToTable("leave_requests", table =>
+        {
+            table.HasCheckConstraint("ck_leave_requests_status", "status IN ('Pending','Approved','Rejected','Cancelled')");
+            table.HasCheckConstraint("ck_leave_requests_dates", "end_date >= start_date");
+            table.HasCheckConstraint("ck_leave_requests_half_day", "(is_half_day AND start_date = end_date AND half_day_part IN ('Morning','Afternoon')) OR (NOT is_half_day AND half_day_part IS NULL)");
+        });
+        modelBuilder.Entity<PermissionRequest>().ToTable("permission_requests", table =>
+        {
+            table.HasCheckConstraint("ck_permission_requests_status", "status IN ('Pending','Approved','Rejected','Cancelled')");
+            table.HasCheckConstraint("ck_permission_requests_dates", "ends_at > starts_at");
+        });
         modelBuilder.Entity<StockTransferLine>().ToTable("stock_transfer_lines", table => table.HasCheckConstraint("ck_stock_transfer_lines_quantity", "quantity > 0"));
         modelBuilder.Entity<PurchaseInvoice>().ToTable("purchase_invoices", table => table.HasCheckConstraint("ck_purchase_invoices_status", "status IN ('Draft','Posted','Voided')"));
         modelBuilder.Entity<SalesInvoice>().ToTable("sales_invoices", table => table.HasCheckConstraint("ck_sales_invoices_status", "status IN ('Draft','Posted','Voided')"));

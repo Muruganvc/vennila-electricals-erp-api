@@ -1,6 +1,6 @@
 # Inventra ERP API
 
-The API is implemented with ASP.NET Core Minimal APIs returning `IResult`, MediatR CQRS handlers, FluentValidation pipeline validation, EF Core/Npgsql persistence, and claim-based permissions. The Angular project is unchanged.
+The API is implemented with ASP.NET Core Minimal APIs returning `IResult`, MediatR CQRS handlers, FluentValidation pipeline validation, EF Core/Npgsql persistence, and claim-based permissions. The Angular UI integrates with the API through the documented route areas.
 
 ## Required configuration
 
@@ -18,7 +18,7 @@ The repository root contains a multi-stage Dockerfile for the .NET 10 API. Build
 
 For a Render Web Service, select Docker and deploy from the repository root. Link a Render PostgreSQL database so `DATABASE_URL` is available, or set `ConnectionStrings__PostgreSQLConnection` in Npgsql format. Also set `Jwt__SigningKey` (at least 32 bytes). The checked-in CORS default allows `https://inventra-erp-ui.onrender.com`; override `Cors__AllowedOrigins` in Render if the frontend origin differs. Keep credentials and signing keys out of source control. The Docker image sets `ASPNETCORE_ENVIRONMENT=Production`; Render's `PORT` is not used because the service is explicitly configured for port 10000.
 
-Scalar UI is available at `/swagger` and the OpenAPI document at `/openapi/v1.json` in all environments. These docs are public in Production; API operations remain protected by the existing authentication and authorization policies. Apply the PostgreSQL schema and seed scripts before the first login. The Angular production environment currently uses the relative API URL `/api`; if the frontend is hosted on a separate Render service, configure a same-origin `/api` proxy or point its production API URL at this API service. CORS must list the actual frontend origin.
+Scalar UI is available at `/swagger` and the OpenAPI document at `/openapi/v1.json` in all environments. These docs are public in Production; API operations remain protected by the existing authentication and authorization policies. For a new PostgreSQL database, run the consolidated `database/postgresql/fresh-install.sql` from the UI repository (the API bundles a synchronized copy for backup/restore); it includes schema, initial accounts, and sample catalog data. It requires a newly created, empty database. For an existing database, apply only the release-specific versioned migrations after a verified backup. Change all initial passwords before exposing the application to a network. The Angular production environment currently uses the relative API URL `/api`; if the frontend is hosted on a separate Render service, configure a same-origin `/api` proxy or point its production API URL at this API service. CORS must list the actual frontend origin.
 
 ## Database backups
 
@@ -45,7 +45,7 @@ psql --host <host> --username <user> --dbname <empty-database> --set ON_ERROR_ST
 
 ## Database updates
 
-Before deploying the API version that supports free-text items on sales invoices, apply `Database/20261227_sales_invoice_free_text_items.sql` to the existing PostgreSQL database. The script allows sales lines without a catalog product and adds a quantity-unit snapshot for manual items. Include these changes in the base schema for newly created databases.
+For an existing PostgreSQL database, review the release-specific migration files in the repository-level `Database` directory and apply only the required migrations, in date order, after taking and verifying a backup. Current migrations include `20261227_sales_invoice_free_text_items.sql`, `20261228_brand_category_mapping.sql`, `20261229_force_password_change.sql`, `20261230_api_list_performance_indexes.sql`, and `20261230_employee_attendance.sql`. New databases receive these changes through the consolidated fresh-install script; do not apply the migrations to a fresh database.
 
 ## Project and package versions
 
@@ -54,7 +54,7 @@ Before deploying the API version that supports free-text items on sales invoices
 - `ERP.Infrastructure`: `net10.0`; references `ERP.Application` and `ERP.Domain`; packages Microsoft.EntityFrameworkCore 10.0.0 and Npgsql.EntityFrameworkCore.PostgreSQL 10.0.0.
 - `ERP.Domain`: `net10.0`; no package or project references.
 
-Apply the repository's PostgreSQL schema and role/permission seed scripts before the first login. The initial account seed script must be configured for your environment and its credentials changed immediately.
+For fresh databases, `ERP.Api/Database/postgresql/fresh-install.sql` is the API's bundled copy of the consolidated UI script. The initial account seed data is for first-run setup only; change the credentials immediately and never expose the default accounts.
 
 ## Implemented route areas
 
@@ -63,6 +63,7 @@ All routes below are under `/api`. Except for health, login, and refresh, reques
 - `auth`: login, refresh-cookie rotation, logout, current profile, profile update, and password change.
 - Master data: categories, subcategories, brands, units, suppliers, customers, tax rates, and products (including image upload/read and barcode lookup).
 - Administration: users, roles and permission assignments, permissions, settings, company profile, and selectable lookup lists.
+- Workforce: employee records, self-service and manual attendance, configurable working days/timezone, leave requests, and permission-time requests with review actions.
 - Super Admin-only `GET /api/administration/database-backup`: downloads a restorable plain SQL PostgreSQL dump.
 - Super Admin-only `GET /api/administration/database-backup/restore-script`: downloads the fresh-install schema combined with live table data.
 - Inventory: current stock/alerts, movement history, stock adjustments, and location transfers.

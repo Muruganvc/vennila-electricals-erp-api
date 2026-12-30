@@ -1,0 +1,203 @@
+@baseUrl = https://localhost:7253/api
+@token = replace-with-a-valid-access-token
+@employeeId = 1
+@leaveTypeId = 1
+@leaveRequestId = 1
+@permissionRequestId = 1
+
+### Daily attendance roster
+GET {{baseUrl}}/attendance?date=2026-12-30
+Authorization: Bearer {{token}}
+
+### Current employee attendance today
+GET {{baseUrl}}/attendance/mine/today
+Authorization: Bearer {{token}}
+
+### Current employee attendance history
+GET {{baseUrl}}/attendance/mine?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### Employee self check-in
+POST {{baseUrl}}/attendance/check-in
+Authorization: Bearer {{token}}
+
+### Employee self check-out
+POST {{baseUrl}}/attendance/check-out
+Authorization: Bearer {{token}}
+
+### Manual attendance entry
+PUT {{baseUrl}}/attendance/manual
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "employeeId": {{employeeId}},
+  "workDate": "2026-12-30",
+  "status": "Present",
+  "checkInAt": "2026-12-30T03:30:00Z",
+  "checkOutAt": "2026-12-30T12:30:00Z",
+  "note": "Recorded by HR"
+}
+
+### Read attendance settings (self, marker, or settings permission)
+GET {{baseUrl}}/attendance/settings
+Authorization: Bearer {{token}}
+
+### Update attendance settings
+PUT {{baseUrl}}/attendance/settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "timeZoneId": "Asia/Kolkata",
+  "workingDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+}
+
+### List all leave requests
+GET {{baseUrl}}/leave-requests
+Authorization: Bearer {{token}}
+
+### List current employee leave requests
+GET {{baseUrl}}/leave-requests/mine
+Authorization: Bearer {{token}}
+
+### Apply for leave
+POST {{baseUrl}}/leave-requests
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "leaveTypeId": {{leaveTypeId}},
+  "startDate": "2026-12-31",
+  "endDate": "2026-12-31",
+  "isHalfDay": true,
+  "halfDayPart": "Morning",
+  "reason": "Personal appointment"
+}
+
+### Approve or reject a leave request
+POST {{baseUrl}}/leave-requests/{{leaveRequestId}}/decision
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "decision": "Approve",
+  "note": "Approved by HR"
+}
+
+### Cancel a pending own leave request
+DELETE {{baseUrl}}/leave-requests/{{leaveRequestId}}
+Authorization: Bearer {{token}}
+
+### List all permission-time requests
+GET {{baseUrl}}/permission-requests
+Authorization: Bearer {{token}}
+
+### List current employee permission-time requests
+GET {{baseUrl}}/permission-requests/mine
+Authorization: Bearer {{token}}
+
+### Apply for permission time
+POST {{baseUrl}}/permission-requests
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "startsAt": "2026-12-30T04:30:00+05:30",
+  "endsAt": "2026-12-30T05:30:00+05:30",
+  "reason": "Medical appointment"
+}
+
+### Approve or reject a permission-time request
+POST {{baseUrl}}/permission-requests/{{permissionRequestId}}/decision
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "decision": "Approve",
+  "note": "Approved by HR"
+}
+
+### Cancel a pending own permission-time request
+DELETE {{baseUrl}}/permission-requests/{{permissionRequestId}}
+Authorization: Bearer {{token}}
+
+### List employee records
+GET {{baseUrl}}/employees
+Authorization: Bearer {{token}}
+
+### Read an employee record
+GET {{baseUrl}}/employees/{{employeeId}}
+Authorization: Bearer {{token}}
+
+### Create an employee record
+POST {{baseUrl}}/employees
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "employeeCode": "EMP-1001",
+  "name": "Sample Employee",
+  "department": "Operations",
+  "designation": "Associate",
+  "email": "employee@example.com",
+  "phone": "9000000000",
+  "joinedOn": "2026-12-01",
+  "userId": null,
+  "isActive": true
+}
+
+### Update an employee record
+PUT {{baseUrl}}/employees/{{employeeId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "employeeCode": "EMP-1001",
+  "name": "Sample Employee",
+  "department": "Operations",
+  "designation": "Associate",
+  "email": "employee@example.com",
+  "phone": "9000000000",
+  "joinedOn": "2026-12-01",
+  "userId": null,
+  "isActive": true
+}
+
+### List configurable leave types
+GET {{baseUrl}}/leave-types
+Authorization: Bearer {{token}}
+
+### Read a leave type
+GET {{baseUrl}}/leave-types/{{leaveTypeId}}
+Authorization: Bearer {{token}}
+
+### Create a leave type
+POST {{baseUrl}}/leave-types
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "code": "COMP",
+  "name": "Compassionate Leave",
+  "isActive": true
+}
+
+### Update a leave type
+PUT {{baseUrl}}/leave-types/{{leaveTypeId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "code": "COMP",
+  "name": "Compassionate Leave",
+  "isActive": true
+}
+
+### Employee picker options
+GET {{baseUrl}}/lookups/employees
+Authorization: Bearer {{token}}
+
+### Leave-type picker options
+GET {{baseUrl}}/lookups/leave-types
+Authorization: Bearer {{token}}

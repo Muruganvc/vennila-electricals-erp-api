@@ -30,6 +30,8 @@ public static class ApiEndpoints
         api.MapRecordResource<ERP.Domain.Entities.Unit>("/units", "units");
         api.MapRecordResource<Supplier>("/suppliers", "suppliers");
         api.MapRecordResource<Customer>("/customers", "customers");
+        api.MapRecordResource<Employee>("/employees", "employees");
+        api.MapRecordResource<LeaveType>("/leave-types", "leave-types");
         api.MapRecordResource<TaxRate>("/tax-rates", "tax");
         api.MapRecordResource<Product>("/products", "products");
         api.MapGet("/products/{id:long}/image", GetProductImage)
@@ -47,6 +49,7 @@ public static class ApiEndpoints
         api.MapGet("/company-profile", GetCompanyProfile).WithName("GetCompanyProfile").RequireAuthorization("permission:settings.read");
         api.MapPut("/company-profile", UpdateCompanyProfile).WithName("UpdateCompanyProfile").RequireAuthorization("permission:settings.update");
         api.MapInventoryEndpoints();
+        api.MapAttendanceEndpoints();
         api.MapCommerceEndpoints();
         api.MapGuestOrderEndpoints();
         api.MapReportingEndpoints();

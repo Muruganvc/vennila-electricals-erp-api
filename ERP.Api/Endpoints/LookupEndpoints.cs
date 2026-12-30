@@ -17,7 +17,13 @@ public static class LookupEndpoints
         return endpoints;
     }
 
-    private static async Task<IResult> GetOptions(string resource, ClaimsPrincipal principal, IUnitOfWork unitOfWork, long? customerId, CancellationToken cancellationToken)
+    private static async Task<IResult> GetOptions(
+        string resource,
+        ClaimsPrincipal principal,
+        IUnitOfWork unitOfWork,
+        long? customerId,
+        long? employeeId,
+        CancellationToken cancellationToken)
     {
         var requiredPermissions = resource.ToLowerInvariant() switch
         {
@@ -37,6 +43,9 @@ public static class LookupEndpoints
             "customer-payment-invoices" => new[] { "sales.read", "customer-payments.create" },
             "purchase-invoices" => new[] { "purchases.read", "purchases.return", "supplier-payments.create" },
             "stock-locations" => new[] { "inventory.read", "inventory.transfer" },
+            "employees" => new[] { "employees.read", "attendance.read", "attendance.mark" },
+            "leave-types" => new[] { "leave-types.read", "leave.apply", "leave-types.create", "leave-types.update" },
+            "employee-users" => new[] { "employees.read", "employees.create", "employees.update" },
             "roles" => new[] { "roles.read", "users.create", "users.update" },
             _ => []
         };
@@ -56,9 +65,32 @@ public static class LookupEndpoints
             "customer-payment-invoices" => await CustomerPaymentInvoiceOptions(unitOfWork, customerId, cancellationToken),
             "purchase-invoices" => Results.Ok(await PurchaseInvoiceOptions(unitOfWork, cancellationToken)),
             "stock-locations" => Results.Ok(await Options<StockLocation>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "employees" => Results.Ok(await Options<Employee>(unitOfWork, entity => $"{entity.EmployeeCode} - {entity.Name}", cancellationToken)),
+            "leave-types" => Results.Ok(await Options<LeaveType>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "employee-users" => Results.Ok(await EmployeeUserOptions(unitOfWork, employeeId, cancellationToken)),
             "roles" => Results.Ok(await RoleOptions(principal, unitOfWork, cancellationToken)),
             _ => Results.NotFound()
         };
+    }
+
+    private static async Task<IReadOnlyList<object>> EmployeeUserOptions(
+        IUnitOfWork unitOfWork,
+        long? employeeId,
+        CancellationToken cancellationToken)
+    {
+        var linkedEmployees = unitOfWork.Repository<Employee>().Query()
+            .Where(item => item.UserId != null);
+        if (employeeId is { } currentEmployeeId)
+            linkedEmployees = linkedEmployees.Where(item => item.Id != currentEmployeeId);
+        var linkedUserIds = await linkedEmployees
+            .Select(item => item.UserId ?? 0)
+            .ToArrayAsync(cancellationToken);
+        var users = await unitOfWork.Repository<AppUser>().Query()
+            .Where(item => item.IsActive && !linkedUserIds.Contains(item.Id))
+            .OrderBy(item => item.DisplayName)
+            .Select(item => new LookupItem(item.Id, item.DisplayName + " (" + item.Email + ")"))
+            .ToListAsync(cancellationToken);
+        return users.Cast<object>().ToArray();
     }
 
     private static async Task<IResult> GetBrandCategoryOptions(

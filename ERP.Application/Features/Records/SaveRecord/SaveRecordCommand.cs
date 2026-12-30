@@ -43,6 +43,19 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 !await unitOfWork.Repository<BrandCategory>().Query()
                     .AnyAsync(item => item.BrandId == brandId && item.CategoryId == candidateProduct.CategoryId, token))
                 throw new ValidationException("The selected category is not assigned to this brand or company.");
+            if (entity is Employee employee)
+            {
+                if (await unitOfWork.Repository<Employee>().Query()
+                        .AnyAsync(item => item.Id != employee.Id && item.EmployeeCode == employee.EmployeeCode, token))
+                    throw new ValidationException("Employee code must be unique.");
+                if (employee.UserId is { } userId && await unitOfWork.Repository<Employee>().Query()
+                        .AnyAsync(item => item.Id != employee.Id && item.UserId == userId, token))
+                    throw new ValidationException("A login account can be linked to only one employee.");
+            }
+            if (entity is LeaveType leaveType &&
+                await unitOfWork.Repository<LeaveType>().Query()
+                    .AnyAsync(item => item.Id != leaveType.Id && item.Code == leaveType.Code, token))
+                throw new ValidationException("Leave type code must be unique.");
 
             string? temporaryPassword = null;
             if (entity is AppUser user && request.Id is null)
@@ -135,6 +148,8 @@ public sealed class SaveRecordValidator<TEntity> : AbstractValidator<SaveRecordC
         [typeof(ERP.Domain.Entities.Unit)] = ["name", "abbreviation"],
         [typeof(Supplier)] = ["code", "name"],
         [typeof(Customer)] = ["code", "name"],
+        [typeof(Employee)] = ["employeeCode", "name"],
+        [typeof(LeaveType)] = ["code", "name"],
         [typeof(TaxRate)] = ["name", "hsnCode", "percentage", "effectiveFrom"],
         [typeof(Product)] = ["productCode", "productName", "categoryId", "unitId", "gstPercentage", "mrp", "purchasePrice", "sellingPrice"],
         [typeof(StockLocation)] = ["code", "name"],
