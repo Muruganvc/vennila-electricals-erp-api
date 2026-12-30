@@ -26,7 +26,11 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
     {
         var balancesByProduct = unitOfWork.Repository<StockBalance>().Query()
             .GroupBy(balance => balance.ProductId)
-            .Select(group => new { ProductId = group.Key, Quantity = group.Sum(balance => balance.Quantity) });
+            .Select(group => new
+            {
+                ProductId = group.Key,
+                Quantity = (decimal?)group.Sum(balance => balance.Quantity)
+            });
         var stockRows =
             from product in unitOfWork.Repository<Product>().Query()
             where product.IsActive && (request.ProductId == null || product.Id == request.ProductId)
@@ -42,7 +46,7 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
                 product.ProductName,
                 category.Name,
                 unit.Name,
-                balance == null ? product.OpeningStock : balance.Quantity,
+                balance == null ? product.OpeningStock : balance.Quantity ?? product.OpeningStock,
                 product.MinimumStock,
                 product.MaximumStock,
                 product.PurchasePrice);
