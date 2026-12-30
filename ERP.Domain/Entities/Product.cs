@@ -2,8 +2,14 @@ namespace ERP.Domain.Entities;
 
 public sealed class Product : AuditedEntity
 {
+    private string? _barcode;
+
     public string ProductCode { get; set; } = string.Empty;
-    public string? Barcode { get; set; }
+    public string? Barcode
+    {
+        get => _barcode;
+        set => _barcode = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
     public string ProductName { get; set; } = string.Empty;
     public long CategoryId { get; set; }
     public long? SubcategoryId { get; set; }
