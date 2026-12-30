@@ -12,6 +12,8 @@ namespace ERP.Api.Endpoints;
 
 public static class RecordEndpoints
 {
+    private static readonly JsonSerializerOptions WebJsonSerializerOptions = new(JsonSerializerDefaults.Web);
+
     public static RouteGroupBuilder MapRecordResource<TEntity>(this IEndpointRouteBuilder routes, string pattern, string permission)
         where TEntity : Entity, new()
     {
@@ -163,7 +165,7 @@ public static class RecordEndpoints
         var form = await request.ReadFormAsync(cancellationToken);
         var values = form.Where(pair => !pair.Key.Equals("productImage", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
-        return (JsonSerializer.SerializeToElement(values, new JsonSerializerOptions(JsonSerializerDefaults.Web)), form.Files.GetFile("productImage"));
+        return (JsonSerializer.SerializeToElement(values, WebJsonSerializerOptions), form.Files.GetFile("productImage"));
     }
 
     private static async Task<(byte[] Bytes, string ContentType)?> ReadImage(IFormFile? image, CancellationToken cancellationToken)

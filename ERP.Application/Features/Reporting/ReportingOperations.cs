@@ -344,12 +344,14 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
             .ToDictionaryAsync(item => item.ProductId, item => item.Quantity, cancellationToken);
         var sales = await unitOfWork.Repository<SalesInvoice>().Query()
             .Where(item => item.Status == "Posted" && item.InvoiceDate >= firstChartMonth && item.InvoiceDate < nextMonth)
-            .Select(item => new { item.InvoiceDate, item.TotalAmount })
-            .ToListAsync(cancellationToken);
+            .GroupBy(item => item.InvoiceDate)
+            .Select(group => new { Date = group.Key, Total = group.Sum(item => item.TotalAmount) })
+            .ToDictionaryAsync(item => item.Date, item => item.Total, cancellationToken);
         var purchases = await unitOfWork.Repository<PurchaseInvoice>().Query()
             .Where(item => item.Status == "Posted" && item.InvoiceDate >= firstChartMonth && item.InvoiceDate < nextMonth)
-            .Select(item => new { item.InvoiceDate, item.TotalAmount })
-            .ToListAsync(cancellationToken);
+            .GroupBy(item => item.InvoiceDate)
+            .Select(group => new { Date = group.Key, Total = group.Sum(item => item.TotalAmount) })
+            .ToDictionaryAsync(item => item.Date, item => item.Total, cancellationToken);
         var recentSalesRows = await (
             from invoice in unitOfWork.Repository<SalesInvoice>().Query()
             where invoice.Status == "Posted"
@@ -430,16 +432,20 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
             };
         }).ToArray();
         var labels = Enumerable.Range(0, 6).Select(offset => monthStart.AddMonths(offset - 5)).ToArray();
-        var chartSales = labels.Select(month => sales.Where(item => item.InvoiceDate.Year == month.Year && item.InvoiceDate.Month == month.Month).Sum(item => item.TotalAmount)).ToArray();
-        var chartPurchases = labels.Select(month => purchases.Where(item => item.InvoiceDate.Year == month.Year && item.InvoiceDate.Month == month.Month).Sum(item => item.TotalAmount)).ToArray();
+        var chartSales = labels.Select(month => sales
+            .Where(item => item.Key.Year == month.Year && item.Key.Month == month.Month)
+            .Sum(item => item.Value)).ToArray();
+        var chartPurchases = labels.Select(month => purchases
+            .Where(item => item.Key.Year == month.Year && item.Key.Month == month.Month)
+            .Sum(item => item.Value)).ToArray();
         return new Dictionary<string, object?>
         {
             ["totalProducts"] = products.Count, ["totalCategories"] = categories,
             ["totalStockValue"] = stockByActiveProduct.Sum(item => item.Quantity * item.Product.PurchasePrice),
-            ["todaysSales"] = sales.Where(item => item.InvoiceDate == today).Sum(item => item.TotalAmount),
-            ["todaysPurchases"] = purchases.Where(item => item.InvoiceDate == today).Sum(item => item.TotalAmount),
-            ["monthlySales"] = sales.Where(item => item.InvoiceDate >= monthStart).Sum(item => item.TotalAmount),
-            ["monthlyPurchases"] = purchases.Where(item => item.InvoiceDate >= monthStart).Sum(item => item.TotalAmount),
+            ["todaysSales"] = sales.GetValueOrDefault(today),
+            ["todaysPurchases"] = purchases.GetValueOrDefault(today),
+            ["monthlySales"] = sales.Where(item => item.Key >= monthStart).Sum(item => item.Value),
+            ["monthlyPurchases"] = purchases.Where(item => item.Key >= monthStart).Sum(item => item.Value),
             ["lowStockProducts"] = stockByActiveProduct.Count(item => item.Quantity > 0 && item.Quantity <= item.Product.MinimumStock),
             ["outOfStockProducts"] = stockByActiveProduct.Count(item => item.Quantity <= 0),
             ["salesPurchases"] = new { labels = labels.Select(item => item.ToString("MMM yyyy")).ToArray(), sales = chartSales, purchases = chartPurchases },
