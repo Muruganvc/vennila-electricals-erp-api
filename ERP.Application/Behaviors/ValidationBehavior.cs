@@ -5,12 +5,13 @@ using MediatR;
 namespace ERP.Application.Behaviors;
 
 public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidator<TRequest>> validators)
-    : IPipelineBehavior<TRequest, OperationResult<TResponse>>
+    : IPipelineBehavior<TRequest, TResponse>
     where TRequest : notnull
+    where TResponse : IOperationResult<TResponse>
 {
-    public async Task<OperationResult<TResponse>> Handle(
+    public async Task<TResponse> Handle(
         TRequest request,
-        RequestHandlerDelegate<OperationResult<TResponse>> next,
+        RequestHandlerDelegate<TResponse> next,
         CancellationToken cancellationToken)
     {
         var failures = new List<OperationError>();
@@ -23,7 +24,7 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
         }
 
         if (failures.Count != 0)
-            return OperationResult<TResponse>.ValidationFailure(failures);
+            return TResponse.ValidationFailure(failures);
 
         return await next();
     }

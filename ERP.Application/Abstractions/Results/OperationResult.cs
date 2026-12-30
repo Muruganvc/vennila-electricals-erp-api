@@ -13,11 +13,16 @@ public interface IOperationResult
     bool IsSuccess { get; }
 }
 
+public interface IOperationResult<TSelf> where TSelf : IOperationResult<TSelf>
+{
+    static abstract TSelf ValidationFailure(IEnumerable<OperationError> errors);
+}
+
 public sealed record OperationResult<T>(
     bool IsSuccess,
     T? Value,
     OperationFailureKind? FailureKind,
-    IReadOnlyList<OperationError> Errors) : IOperationResult
+    IReadOnlyList<OperationError> Errors) : IOperationResult, IOperationResult<OperationResult<T>>
 {
     public static OperationResult<T> Success(T? value) =>
         new(true, value, null, []);
