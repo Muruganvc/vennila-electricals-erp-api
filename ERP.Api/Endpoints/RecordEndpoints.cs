@@ -1,7 +1,7 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
-using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
@@ -40,14 +40,15 @@ public static class RecordEndpoints
             request.Query["sortDirection"],
             filters);
         var result = await sender.Send(new ListRecordsQuery<TEntity>(query), cancellationToken);
-        return Results.Ok(result);
+        return OperationResultHttpResults.ToHttpResult(result);
     }
 
     private static async Task<IResult> Get<TEntity>(long id, ISender sender, CancellationToken cancellationToken)
         where TEntity : Entity
     {
         var record = await sender.Send(new GetRecordQuery<TEntity>(id), cancellationToken);
-        return record is null ? Results.NotFound() : Results.Ok(record);
+        return OperationResultHttpResults.ToHttpResult(
+            record, value => value is null ? Results.NotFound() : Results.Ok(value));
     }
 
     private static async Task<IResult> Create<TEntity>(HttpRequest request, ISender sender, HttpContext context,
@@ -55,29 +56,34 @@ public static class RecordEndpoints
         CancellationToken cancellationToken)
         where TEntity : Entity, new()
     {
-        try
+        var bodyResult = await ReadBody(request, cancellationToken);
+        if (!bodyResult.IsSuccess)
+            return OperationResultHttpResults.ToHttpResult(bodyResult);
+        var (body, image) = bodyResult.Value;
+        if (await RequestsSuperAdminRole<TEntity>(body, principal, unitOfWork, cancellationToken))
+            return Results.Forbid();
+        var imageResult = await ReadImage(image, cancellationToken);
+        if (!imageResult.IsSuccess)
+            return OperationResultHttpResults.ToHttpResult(imageResult);
+        var imageData = imageResult.Value;
+        var saveResult = await sender.Send(new SaveRecordCommand<TEntity>(null, body), cancellationToken);
+        if (!saveResult.IsSuccess)
+            return OperationResultHttpResults.ToHttpResult(saveResult);
+        var record = saveResult.Value;
+        if (imageData is not null && record is not null && typeof(TEntity) == typeof(Product))
         {
-            var (body, image) = await ReadBody(request, cancellationToken);
-            if (await RequestsSuperAdminRole<TEntity>(body, principal, unitOfWork, cancellationToken))
-                return Results.Forbid();
-            var imageData = await ReadImage(image, cancellationToken);
-            var record = await sender.Send(new SaveRecordCommand<TEntity>(null, body), cancellationToken);
-            if (imageData is not null && record is not null && typeof(TEntity) == typeof(Product))
-            {
-                var productId = Convert.ToInt64(record["id"], System.Globalization.CultureInfo.InvariantCulture);
-                await using var imageContent = new MemoryStream(imageData.Value.Bytes);
-                await sender.Send(new SaveProductImageCommand(productId, image!.FileName, imageData.Value.ContentType,
-                    imageData.Value.Bytes.LongLength, imageContent), cancellationToken);
-                record["imageUrl"] = $"/api/products/{productId}/image";
-            }
-            return record is null
-                ? Results.Problem("The record could not be created.", statusCode: StatusCodes.Status400BadRequest)
-                : Results.Created($"{context.Request.Path}/{record["id"]}", record);
+            var productId = Convert.ToInt64(record["id"], System.Globalization.CultureInfo.InvariantCulture);
+            await using var imageContent = new MemoryStream(imageData.Value.Bytes);
+            var imageSaveResult = await sender.Send(new SaveProductImageCommand(
+                productId, image!.FileName, imageData.Value.ContentType,
+                imageData.Value.Bytes.LongLength, imageContent), cancellationToken);
+            if (!imageSaveResult.IsSuccess)
+                return OperationResultHttpResults.ToHttpResult(imageSaveResult);
+            record["imageUrl"] = $"/api/products/{productId}/image";
         }
-        catch (ValidationException exception)
-        {
-            return ToValidationProblem(exception);
-        }
+        return record is null
+            ? Results.Problem("The record could not be created.", statusCode: StatusCodes.Status400BadRequest)
+            : Results.Created($"{context.Request.Path}/{record["id"]}", record);
     }
 
     private static async Task<IResult> Update<TEntity>(long id, HttpRequest request, ISender sender,
@@ -85,26 +91,31 @@ public static class RecordEndpoints
         CancellationToken cancellationToken)
         where TEntity : Entity, new()
     {
-        try
+        var bodyResult = await ReadBody(request, cancellationToken);
+        if (!bodyResult.IsSuccess)
+            return OperationResultHttpResults.ToHttpResult(bodyResult);
+        var (body, image) = bodyResult.Value;
+        if (await RequestsSuperAdminRole<TEntity>(body, principal, unitOfWork, cancellationToken))
+            return Results.Forbid();
+        var imageResult = await ReadImage(image, cancellationToken);
+        if (!imageResult.IsSuccess)
+            return OperationResultHttpResults.ToHttpResult(imageResult);
+        var imageData = imageResult.Value;
+        var saveResult = await sender.Send(new SaveRecordCommand<TEntity>(id, body), cancellationToken);
+        if (!saveResult.IsSuccess)
+            return OperationResultHttpResults.ToHttpResult(saveResult);
+        var record = saveResult.Value;
+        if (imageData is not null && record is not null && typeof(TEntity) == typeof(Product))
         {
-            var (body, image) = await ReadBody(request, cancellationToken);
-            if (await RequestsSuperAdminRole<TEntity>(body, principal, unitOfWork, cancellationToken))
-                return Results.Forbid();
-            var imageData = await ReadImage(image, cancellationToken);
-            var record = await sender.Send(new SaveRecordCommand<TEntity>(id, body), cancellationToken);
-            if (imageData is not null && record is not null && typeof(TEntity) == typeof(Product))
-            {
-                await using var imageContent = new MemoryStream(imageData.Value.Bytes);
-                await sender.Send(new SaveProductImageCommand(id, image!.FileName, imageData.Value.ContentType,
-                    imageData.Value.Bytes.LongLength, imageContent), cancellationToken);
-                record["imageUrl"] = $"/api/products/{id}/image";
-            }
-            return record is null ? Results.NotFound() : Results.Ok(record);
+            await using var imageContent = new MemoryStream(imageData.Value.Bytes);
+            var imageSaveResult = await sender.Send(new SaveProductImageCommand(
+                id, image!.FileName, imageData.Value.ContentType,
+                imageData.Value.Bytes.LongLength, imageContent), cancellationToken);
+            if (!imageSaveResult.IsSuccess)
+                return OperationResultHttpResults.ToHttpResult(imageSaveResult);
+            record["imageUrl"] = $"/api/products/{id}/image";
         }
-        catch (ValidationException exception)
-        {
-            return ToValidationProblem(exception);
-        }
+        return record is null ? Results.NotFound() : Results.Ok(record);
     }
 
     private static async Task<bool> RequestsSuperAdminRole<TEntity>(
@@ -135,45 +146,41 @@ public static class RecordEndpoints
     private static async Task<IResult> Delete<TEntity>(long id, ISender sender, CancellationToken cancellationToken)
         where TEntity : Entity
     {
-        try
-        {
-            var deleted = await sender.Send(new DeleteRecordCommand<TEntity>(id), cancellationToken);
-            return deleted ? Results.NoContent() : Results.NotFound();
-        }
-        catch (ValidationException exception)
-        {
-            return ToValidationProblem(exception);
-        }
+        var result = await sender.Send(new DeleteRecordCommand<TEntity>(id), cancellationToken);
+        return OperationResultHttpResults.ToHttpResult(
+            result, deleted => deleted ? Results.NoContent() : Results.NotFound());
     }
-
-    private static IResult ToValidationProblem(ValidationException exception)
-        => ValidationProblemResults.ToProblem(exception);
 
     private static int ParseInt(string? value, int fallback) =>
         int.TryParse(value, out var parsed) ? parsed : fallback;
 
-    private static async Task<(JsonElement Body, IFormFile? Image)> ReadBody(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<OperationResult<(JsonElement Body, IFormFile? Image)>> ReadBody(
+        HttpRequest request, CancellationToken cancellationToken)
     {
         if (!request.HasFormContentType)
         {
             var body = await request.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken);
-            return (body, null);
+            return OperationResult<(JsonElement Body, IFormFile? Image)>.Success((body, null));
         }
 
         if (request.ContentLength is > 6 * 1024 * 1024)
-            throw new ValidationException("The multipart request must be 6 MB or less.");
+            return OperationResult<(JsonElement Body, IFormFile? Image)>.ValidationFailure(
+                "The multipart request must be 6 MB or less.");
         var form = await request.ReadFormAsync(cancellationToken);
         var values = form.Where(pair => !pair.Key.Equals("productImage", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
-        return (JsonSerializer.SerializeToElement(values, WebJsonSerializerOptions), form.Files.GetFile("productImage"));
+        return OperationResult<(JsonElement Body, IFormFile? Image)>.Success(
+            (JsonSerializer.SerializeToElement(values, WebJsonSerializerOptions), form.Files.GetFile("productImage")));
     }
 
-    private static async Task<(byte[] Bytes, string ContentType)?> ReadImage(IFormFile? image, CancellationToken cancellationToken)
+    private static async Task<OperationResult<(byte[] Bytes, string ContentType)?>> ReadImage(
+        IFormFile? image, CancellationToken cancellationToken)
     {
         if (image is null || image.Length == 0)
-            return null;
+            return OperationResult<(byte[] Bytes, string ContentType)?>.Success(null);
         if (image.Length > 5 * 1024 * 1024)
-            throw new ValidationException("Image size must be 5 MB or less.");
+            return OperationResult<(byte[] Bytes, string ContentType)?>.ValidationFailure(
+                "Image size must be 5 MB or less.");
         await using var memory = new MemoryStream((int)image.Length);
         await image.CopyToAsync(memory, cancellationToken);
         var bytes = memory.ToArray();
@@ -185,7 +192,8 @@ public static class RecordEndpoints
                     ? "image/webp"
                     : string.Empty;
         if (string.IsNullOrEmpty(contentType))
-            throw new ValidationException("The uploaded file is not a supported JPEG, PNG, or WebP image.");
-        return (bytes, contentType);
+            return OperationResult<(byte[] Bytes, string ContentType)?>.ValidationFailure(
+                "The uploaded file is not a supported JPEG, PNG, or WebP image.");
+        return OperationResult<(byte[] Bytes, string ContentType)?>.Success((bytes, contentType));
     }
 }

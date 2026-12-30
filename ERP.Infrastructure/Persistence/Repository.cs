@@ -20,7 +20,7 @@ public sealed class Repository<TEntity>(DbContext context) : IRepository<TEntity
         CancellationToken cancellationToken = default) =>
         await Query().Where(predicate).ToListAsync(cancellationToken);
 
-    public async ValueTask<TEntity?> FindAsync( CancellationToken cancellationToken = default,
+    public async ValueTask<TEntity?> FindAsync(CancellationToken cancellationToken = default,
         params object[] keyValues) =>
         await _set.FindAsync(keyValues, cancellationToken);
 

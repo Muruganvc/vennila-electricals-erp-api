@@ -1,6 +1,7 @@
 using ERP.Application.Behaviors;
 using ERP.Application.Features.Records;
 using ERP.Application.Features.Workforce;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
 using FluentValidation;
 using Microsoft.AspNetCore.Identity;
@@ -42,9 +43,9 @@ public static class DependencyInjection
     private static void AddRecordHandlers<TEntity>(IServiceCollection services)
         where TEntity : Entity, new()
     {
-        services.AddTransient<IRequestHandler<ListRecordsQuery<TEntity>, PageResult<Dictionary<string, object?>>>, ListRecordsHandler<TEntity>>();
-        services.AddTransient<IRequestHandler<GetRecordQuery<TEntity>, Dictionary<string, object?>?>, GetRecordHandler<TEntity>>();
-        services.AddTransient<IRequestHandler<SaveRecordCommand<TEntity>, Dictionary<string, object?>?>, SaveRecordHandler<TEntity>>();
-        services.AddTransient<IRequestHandler<DeleteRecordCommand<TEntity>, bool>, DeleteRecordHandler<TEntity>>();
+        services.AddTransient<IRequestHandler<ListRecordsQuery<TEntity>, OperationResult<PageResult<Dictionary<string, object?>>>>, ListRecordsHandler<TEntity>>();
+        services.AddTransient<IRequestHandler<GetRecordQuery<TEntity>, OperationResult<Dictionary<string, object?>?>>, GetRecordHandler<TEntity>>();
+        services.AddTransient<IRequestHandler<SaveRecordCommand<TEntity>, OperationResult<Dictionary<string, object?>?>>, SaveRecordHandler<TEntity>>();
+        services.AddTransient<IRequestHandler<DeleteRecordCommand<TEntity>, OperationResult<bool>>, DeleteRecordHandler<TEntity>>();
     }
 }

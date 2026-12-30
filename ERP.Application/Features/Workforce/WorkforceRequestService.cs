@@ -1,7 +1,7 @@
 using ERP.Application.Abstractions.Auditing;
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
-using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Workforce;
@@ -54,26 +54,23 @@ public sealed record PermissionApplicationRequest(
 /// <summary>Approval or rejection information for a request.</summary>
 public sealed record RequestDecision(string Decision, string? Note);
 
-public sealed class EmployeeNotLinkedException()
-    : Exception("Link this login to an active employee record before using employee self-service.");
-
 public interface IWorkforceRequestService
 {
-    Task<IReadOnlyList<LeaveRequestResponse>> GetLeaveRequestsAsync(bool mine, CancellationToken cancellationToken);
-    Task<LeaveRequestResponse> ApplyLeaveAsync(LeaveApplicationRequest request, CancellationToken cancellationToken);
-    Task<LeaveRequestResponse?> DecideLeaveAsync(long id, RequestDecision decision, CancellationToken cancellationToken);
-    Task<bool> CancelLeaveAsync(long id, CancellationToken cancellationToken);
-    Task<IReadOnlyList<PermissionRequestResponse>> GetPermissionRequestsAsync(bool mine, CancellationToken cancellationToken);
-    Task<PermissionRequestResponse> ApplyPermissionAsync(PermissionApplicationRequest request, CancellationToken cancellationToken);
-    Task<PermissionRequestResponse?> DecidePermissionAsync(long id, RequestDecision decision, CancellationToken cancellationToken);
-    Task<bool> CancelPermissionAsync(long id, CancellationToken cancellationToken);
+    Task<OperationResult<IReadOnlyList<LeaveRequestResponse>>> GetLeaveRequestsAsync(bool mine, CancellationToken cancellationToken);
+    Task<OperationResult<LeaveRequestResponse>> ApplyLeaveAsync(LeaveApplicationRequest request, CancellationToken cancellationToken);
+    Task<OperationResult<LeaveRequestResponse?>> DecideLeaveAsync(long id, RequestDecision decision, CancellationToken cancellationToken);
+    Task<OperationResult<bool>> CancelLeaveAsync(long id, CancellationToken cancellationToken);
+    Task<OperationResult<IReadOnlyList<PermissionRequestResponse>>> GetPermissionRequestsAsync(bool mine, CancellationToken cancellationToken);
+    Task<OperationResult<PermissionRequestResponse>> ApplyPermissionAsync(PermissionApplicationRequest request, CancellationToken cancellationToken);
+    Task<OperationResult<PermissionRequestResponse?>> DecidePermissionAsync(long id, RequestDecision decision, CancellationToken cancellationToken);
+    Task<OperationResult<bool>> CancelPermissionAsync(long id, CancellationToken cancellationToken);
 }
 
 public sealed class WorkforceRequestService(
     IUnitOfWork unitOfWork,
     ICurrentUserService currentUser) : IWorkforceRequestService
 {
-    public async Task<IReadOnlyList<LeaveRequestResponse>> GetLeaveRequestsAsync(
+    public async Task<OperationResult<IReadOnlyList<LeaveRequestResponse>>> GetLeaveRequestsAsync(
         bool mine,
         CancellationToken cancellationToken)
     {
@@ -84,34 +81,41 @@ public sealed class WorkforceRequestService(
             select new { request, employee.EmployeeCode, EmployeeName = employee.Name, LeaveTypeName = leaveType.Name };
         if (mine)
         {
-            var employee = await GetLinkedEmployeeAsync(cancellationToken);
-            query = query.Where(item => item.request.EmployeeId == employee.Id);
+            var linkedEmployee = await GetLinkedEmployeeAsync(cancellationToken);
+            if (!linkedEmployee.IsSuccess)
+                return OperationResult<IReadOnlyList<LeaveRequestResponse>>.FromFailure(linkedEmployee);
+            query = query.Where(item => item.request.EmployeeId == linkedEmployee.Value!.Id);
         }
         var rows = await query.OrderByDescending(item => item.request.CreatedAt).ToListAsync(cancellationToken);
-        return rows.Select(item => ToResponse(item.request, item.EmployeeCode, item.EmployeeName, item.LeaveTypeName)).ToArray();
+        return OperationResult<IReadOnlyList<LeaveRequestResponse>>.Success(
+            rows.Select(item => ToResponse(item.request, item.EmployeeCode, item.EmployeeName, item.LeaveTypeName)).ToArray());
     }
 
-    public async Task<LeaveRequestResponse> ApplyLeaveAsync(
+    public async Task<OperationResult<LeaveRequestResponse>> ApplyLeaveAsync(
         LeaveApplicationRequest request,
         CancellationToken cancellationToken)
     {
         if (request.EndDate < request.StartDate)
-            throw new ValidationException("The end date must be on or after the start date.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("The end date must be on or after the start date.");
         if (request.IsHalfDay && request.StartDate != request.EndDate)
-            throw new ValidationException("A half-day leave must be for one day.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("A half-day leave must be for one day.");
         if (request.IsHalfDay && request.HalfDayPart is not ("Morning" or "Afternoon"))
-            throw new ValidationException("Select Morning or Afternoon for a half-day leave.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("Select Morning or Afternoon for a half-day leave.");
         if (!request.IsHalfDay && !string.IsNullOrWhiteSpace(request.HalfDayPart))
-            throw new ValidationException("Half-day part is only valid for a half-day leave.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("Half-day part is only valid for a half-day leave.");
         if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 1000)
-            throw new ValidationException("Enter a leave reason of 1 to 1000 characters.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("Enter a leave reason of 1 to 1000 characters.");
         if (request.HalfDayPart is { Length: > 16 })
-            throw new ValidationException("Leave details exceed their allowed length.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("Leave details exceed their allowed length.");
 
-        var employee = await GetLinkedEmployeeAsync(cancellationToken);
+        var linkedEmployee = await GetLinkedEmployeeAsync(cancellationToken);
+        if (!linkedEmployee.IsSuccess)
+            return OperationResult<LeaveRequestResponse>.FromFailure(linkedEmployee);
+        var employee = linkedEmployee.Value!;
         var leaveType = await unitOfWork.Repository<LeaveType>().Query()
-            .FirstOrDefaultAsync(item => item.Id == request.LeaveTypeId && item.IsActive, cancellationToken)
-            ?? throw new ValidationException("Select an active leave type.");
+            .FirstOrDefaultAsync(item => item.Id == request.LeaveTypeId && item.IsActive, cancellationToken);
+        if (leaveType is null)
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("Select an active leave type.");
         var overlaps = await unitOfWork.Repository<LeaveRequest>().Query()
             .AnyAsync(item => item.EmployeeId == employee.Id
                 && (item.Status == "Pending" || item.Status == "Approved")
@@ -122,7 +126,7 @@ public sealed class WorkforceRequestService(
                     && item.EndDate == request.EndDate
                     && item.HalfDayPart != request.HalfDayPart), cancellationToken);
         if (overlaps)
-            throw new ValidationException("A pending or approved leave already overlaps these dates.");
+            return OperationResult<LeaveRequestResponse>.ValidationFailure("A pending or approved leave already overlaps these dates.");
         var entity = new LeaveRequest
         {
             EmployeeId = employee.Id,
@@ -135,22 +139,26 @@ public sealed class WorkforceRequestService(
         };
         await unitOfWork.Repository<LeaveRequest>().AddAsync(entity, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return ToResponse(entity, employee.EmployeeCode, employee.Name, leaveType.Name);
+        return OperationResult<LeaveRequestResponse>.Success(
+            ToResponse(entity, employee.EmployeeCode, employee.Name, leaveType.Name));
     }
 
-    public async Task<LeaveRequestResponse?> DecideLeaveAsync(
+    public async Task<OperationResult<LeaveRequestResponse?>> DecideLeaveAsync(
         long id,
         RequestDecision decision,
         CancellationToken cancellationToken)
     {
-        var status = ReadDecision(decision.Decision);
+        var decisionResult = ReadDecision(decision.Decision);
+        if (!decisionResult.IsSuccess)
+            return OperationResult<LeaveRequestResponse?>.FromFailure(decisionResult);
+        var status = decisionResult.Value!;
         var repository = unitOfWork.Repository<LeaveRequest>();
         var request = await repository.Query(asNoTracking: false).FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (request is null) return null;
+        if (request is null) return OperationResult<LeaveRequestResponse?>.Success(null);
         if (request.Status != "Pending")
-            throw new ValidationException("Only pending leave requests can be reviewed.");
+            return OperationResult<LeaveRequestResponse?>.ValidationFailure("Only pending leave requests can be reviewed.");
         if (decision.Note is { Length: > 1000 })
-            throw new ValidationException("Review notes must be 1000 characters or fewer.");
+            return OperationResult<LeaveRequestResponse?>.ValidationFailure("Review notes must be 1000 characters or fewer.");
         if (status == "Approved" && await repository.Query().AnyAsync(item => item.Id != id
                 && item.EmployeeId == request.EmployeeId && item.Status == "Approved"
                 && item.StartDate <= request.EndDate && item.EndDate >= request.StartDate
@@ -158,7 +166,7 @@ public sealed class WorkforceRequestService(
                     && item.StartDate == request.StartDate
                     && item.EndDate == request.EndDate
                     && item.HalfDayPart != request.HalfDayPart), cancellationToken))
-            throw new ValidationException("An approved leave already overlaps these dates.");
+            return OperationResult<LeaveRequestResponse?>.ValidationFailure("An approved leave already overlaps these dates.");
         request.Status = status;
         request.ReviewedBy = currentUser.UserId;
         request.ReviewedAt = DateTimeOffset.UtcNow;
@@ -171,23 +179,27 @@ public sealed class WorkforceRequestService(
             .Join(unitOfWork.Repository<LeaveType>().Query(), item => item.item.LeaveTypeId, type => type.Id,
                 (item, type) => new { item.item, item.EmployeeCode, item.EmployeeName, LeaveTypeName = type.Name })
             .FirstOrDefaultAsync(cancellationToken);
-        return row is null ? null : ToResponse(row.item, row.EmployeeCode, row.EmployeeName, row.LeaveTypeName);
+        return OperationResult<LeaveRequestResponse?>.Success(
+            row is null ? null : ToResponse(row.item, row.EmployeeCode, row.EmployeeName, row.LeaveTypeName));
     }
 
-    public async Task<bool> CancelLeaveAsync(long id, CancellationToken cancellationToken)
+    public async Task<OperationResult<bool>> CancelLeaveAsync(long id, CancellationToken cancellationToken)
     {
-        var employee = await GetLinkedEmployeeAsync(cancellationToken);
+        var linkedEmployee = await GetLinkedEmployeeAsync(cancellationToken);
+        if (!linkedEmployee.IsSuccess)
+            return OperationResult<bool>.FromFailure(linkedEmployee);
+        var employee = linkedEmployee.Value!;
         var request = await unitOfWork.Repository<LeaveRequest>().Query(asNoTracking: false)
             .FirstOrDefaultAsync(item => item.Id == id && item.EmployeeId == employee.Id, cancellationToken);
-        if (request is null) return false;
+        if (request is null) return OperationResult<bool>.Success(false);
         if (request.Status != "Pending")
-            throw new ValidationException("Only pending leave requests can be cancelled.");
+            return OperationResult<bool>.ValidationFailure("Only pending leave requests can be cancelled.");
         request.Status = "Cancelled";
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return true;
+        return OperationResult<bool>.Success(true);
     }
 
-    public async Task<IReadOnlyList<PermissionRequestResponse>> GetPermissionRequestsAsync(
+    public async Task<OperationResult<IReadOnlyList<PermissionRequestResponse>>> GetPermissionRequestsAsync(
         bool mine,
         CancellationToken cancellationToken)
     {
@@ -196,30 +208,37 @@ public sealed class WorkforceRequestService(
                     select new { request, employee.EmployeeCode, EmployeeName = employee.Name };
         if (mine)
         {
-            var employee = await GetLinkedEmployeeAsync(cancellationToken);
-            query = query.Where(item => item.request.EmployeeId == employee.Id);
+            var linkedEmployee = await GetLinkedEmployeeAsync(cancellationToken);
+            if (!linkedEmployee.IsSuccess)
+                return OperationResult<IReadOnlyList<PermissionRequestResponse>>.FromFailure(linkedEmployee);
+            query = query.Where(item => item.request.EmployeeId == linkedEmployee.Value!.Id);
         }
         var rows = await query.OrderByDescending(item => item.request.CreatedAt).ToListAsync(cancellationToken);
-        return rows.Select(item => ToResponse(item.request, item.EmployeeCode, item.EmployeeName)).ToArray();
+        return OperationResult<IReadOnlyList<PermissionRequestResponse>>.Success(
+            rows.Select(item => ToResponse(item.request, item.EmployeeCode, item.EmployeeName)).ToArray());
     }
 
-    public async Task<PermissionRequestResponse> ApplyPermissionAsync(
+    public async Task<OperationResult<PermissionRequestResponse>> ApplyPermissionAsync(
         PermissionApplicationRequest request,
         CancellationToken cancellationToken)
     {
         if (request.EndsAt <= request.StartsAt)
-            throw new ValidationException("Permission end time must be after its start time.");
+            return OperationResult<PermissionRequestResponse>.ValidationFailure("Permission end time must be after its start time.");
         if (request.StartsAt.Date != request.EndsAt.Date)
-            throw new ValidationException("A permission request must start and end on the same calendar date.");
+            return OperationResult<PermissionRequestResponse>.ValidationFailure("A permission request must start and end on the same calendar date.");
         if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 1000)
-            throw new ValidationException("Enter a permission reason of 1 to 1000 characters.");
-        var employee = await GetLinkedEmployeeAsync(cancellationToken);
+            return OperationResult<PermissionRequestResponse>.ValidationFailure("Enter a permission reason of 1 to 1000 characters.");
+        var linkedEmployee = await GetLinkedEmployeeAsync(cancellationToken);
+        if (!linkedEmployee.IsSuccess)
+            return OperationResult<PermissionRequestResponse>.FromFailure(linkedEmployee);
+        var employee = linkedEmployee.Value!;
         var overlaps = await unitOfWork.Repository<PermissionRequest>().Query()
             .AnyAsync(item => item.EmployeeId == employee.Id
                 && (item.Status == "Pending" || item.Status == "Approved")
                 && item.StartsAt < request.EndsAt && item.EndsAt > request.StartsAt, cancellationToken);
         if (overlaps)
-            throw new ValidationException("A pending or approved permission request overlaps this time.");
+            return OperationResult<PermissionRequestResponse>.ValidationFailure(
+                "A pending or approved permission request overlaps this time.");
         var entity = new PermissionRequest
         {
             EmployeeId = employee.Id,
@@ -229,22 +248,25 @@ public sealed class WorkforceRequestService(
         };
         await unitOfWork.Repository<PermissionRequest>().AddAsync(entity, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return ToResponse(entity, employee.EmployeeCode, employee.Name);
+        return OperationResult<PermissionRequestResponse>.Success(ToResponse(entity, employee.EmployeeCode, employee.Name));
     }
 
-    public async Task<PermissionRequestResponse?> DecidePermissionAsync(
+    public async Task<OperationResult<PermissionRequestResponse?>> DecidePermissionAsync(
         long id,
         RequestDecision decision,
         CancellationToken cancellationToken)
     {
         var repository = unitOfWork.Repository<PermissionRequest>();
         var request = await repository.Query(asNoTracking: false).FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (request is null) return null;
+        if (request is null) return OperationResult<PermissionRequestResponse?>.Success(null);
         if (request.Status != "Pending")
-            throw new ValidationException("Only pending permission requests can be reviewed.");
+            return OperationResult<PermissionRequestResponse?>.ValidationFailure("Only pending permission requests can be reviewed.");
         if (decision.Note is { Length: > 1000 })
-            throw new ValidationException("Review notes must be 1000 characters or fewer.");
-        request.Status = ReadDecision(decision.Decision);
+            return OperationResult<PermissionRequestResponse?>.ValidationFailure("Review notes must be 1000 characters or fewer.");
+        var decisionResult = ReadDecision(decision.Decision);
+        if (!decisionResult.IsSuccess)
+            return OperationResult<PermissionRequestResponse?>.FromFailure(decisionResult);
+        request.Status = decisionResult.Value!;
         request.ReviewedBy = currentUser.UserId;
         request.ReviewedAt = DateTimeOffset.UtcNow;
         request.ReviewNote = string.IsNullOrWhiteSpace(decision.Note) ? null : decision.Note.Trim();
@@ -254,35 +276,44 @@ public sealed class WorkforceRequestService(
             .Join(unitOfWork.Repository<Employee>().Query(), item => item.EmployeeId, employee => employee.Id,
                 (item, employee) => new { item, employee.EmployeeCode, EmployeeName = employee.Name })
             .FirstOrDefaultAsync(cancellationToken);
-        return row is null ? null : ToResponse(row.item, row.EmployeeCode, row.EmployeeName);
+        return OperationResult<PermissionRequestResponse?>.Success(
+            row is null ? null : ToResponse(row.item, row.EmployeeCode, row.EmployeeName));
     }
 
-    public async Task<bool> CancelPermissionAsync(long id, CancellationToken cancellationToken)
+    public async Task<OperationResult<bool>> CancelPermissionAsync(long id, CancellationToken cancellationToken)
     {
-        var employee = await GetLinkedEmployeeAsync(cancellationToken);
+        var linkedEmployee = await GetLinkedEmployeeAsync(cancellationToken);
+        if (!linkedEmployee.IsSuccess)
+            return OperationResult<bool>.FromFailure(linkedEmployee);
+        var employee = linkedEmployee.Value!;
         var request = await unitOfWork.Repository<PermissionRequest>().Query(asNoTracking: false)
             .FirstOrDefaultAsync(item => item.Id == id && item.EmployeeId == employee.Id, cancellationToken);
-        if (request is null) return false;
+        if (request is null) return OperationResult<bool>.Success(false);
         if (request.Status != "Pending")
-            throw new ValidationException("Only pending permission requests can be cancelled.");
+            return OperationResult<bool>.ValidationFailure("Only pending permission requests can be cancelled.");
         request.Status = "Cancelled";
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return true;
+        return OperationResult<bool>.Success(true);
     }
 
-    private async Task<Employee> GetLinkedEmployeeAsync(CancellationToken cancellationToken)
+    private async Task<OperationResult<Employee>> GetLinkedEmployeeAsync(CancellationToken cancellationToken)
     {
-        var userId = currentUser.UserId ?? throw new EmployeeNotLinkedException();
-        return await unitOfWork.Repository<Employee>().Query()
-            .FirstOrDefaultAsync(item => item.UserId == userId && item.IsActive, cancellationToken)
-            ?? throw new EmployeeNotLinkedException();
+        if (currentUser.UserId is not { } userId)
+            return OperationResult<Employee>.Forbidden(
+                "Link this login to an active employee record before using employee self-service.");
+        var employee = await unitOfWork.Repository<Employee>().Query()
+            .FirstOrDefaultAsync(item => item.UserId == userId && item.IsActive, cancellationToken);
+        return employee is null
+            ? OperationResult<Employee>.Forbidden(
+                "Link this login to an active employee record before using employee self-service.")
+            : OperationResult<Employee>.Success(employee);
     }
 
-    private static string ReadDecision(string decision) => decision.Trim().ToLowerInvariant() switch
+    private static OperationResult<string> ReadDecision(string decision) => decision.Trim().ToLowerInvariant() switch
     {
-        "approve" or "approved" => "Approved",
-        "reject" or "rejected" => "Rejected",
-        _ => throw new ValidationException("Decision must be Approve or Reject.")
+        "approve" or "approved" => OperationResult<string>.Success("Approved"),
+        "reject" or "rejected" => OperationResult<string>.Success("Rejected"),
+        _ => OperationResult<string>.ValidationFailure("Decision must be Approve or Reject.")
     };
 
     private static LeaveRequestResponse ToResponse(LeaveRequest request, string code, string name, string leaveTypeName) =>

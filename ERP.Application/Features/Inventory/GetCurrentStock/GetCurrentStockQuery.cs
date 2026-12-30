@@ -1,4 +1,5 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
 using MediatR;
@@ -6,7 +7,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Inventory;
 
-public sealed record CurrentStockQuery(PageQuery Page, string? Alert, long? ProductId) : IRequest<PageResult<Dictionary<string, object?>>>;
+public sealed record CurrentStockQuery(PageQuery Page, string? Alert, long? ProductId)
+    : IRequest<OperationResult<PageResult<Dictionary<string, object?>>>>;
 
 internal sealed record CurrentStockRow(
     long Id,
@@ -20,9 +22,10 @@ internal sealed record CurrentStockRow(
     decimal PurchasePrice);
 
 public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<CurrentStockQuery, PageResult<Dictionary<string, object?>>>
+    : IRequestHandler<CurrentStockQuery, OperationResult<PageResult<Dictionary<string, object?>>>>
 {
-    public async Task<PageResult<Dictionary<string, object?>>> Handle(CurrentStockQuery request, CancellationToken cancellationToken)
+    public async Task<OperationResult<PageResult<Dictionary<string, object?>>>> Handle(
+        CurrentStockQuery request, CancellationToken cancellationToken)
     {
         var balancesByProduct = unitOfWork.Repository<StockBalance>().Query()
             .GroupBy(balance => balance.ProductId)
@@ -67,8 +70,8 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
-            return new PageResult<Dictionary<string, object?>>(
-                pageRows.Select(ToRecord).ToArray(), totalCount, page, pageSize);
+            return OperationResult<PageResult<Dictionary<string, object?>>>.Success(
+                new PageResult<Dictionary<string, object?>>(pageRows.Select(ToRecord).ToArray(), totalCount, page, pageSize));
         }
 
         var items = (await stockRows.ToListAsync(cancellationToken)).Select(ToRecord).ToList();
@@ -80,17 +83,22 @@ public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
             _ => items
         };
         items = StockPageBuilder.FilterSort(items, request.Page);
-        return StockPageBuilder.Paginate(items, request.Page);
+        return OperationResult<PageResult<Dictionary<string, object?>>>.Success(
+            StockPageBuilder.Paginate(items, request.Page));
     }
 
     private static Dictionary<string, object?> ToRecord(CurrentStockRow row)
     {
         return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["productId"] = row.Id, ["productCode"] = row.ProductCode,
-            ["productName"] = row.ProductName, ["categoryName"] = row.CategoryName,
-            ["unitName"] = row.UnitName, ["currentStock"] = row.CurrentStock,
-            ["minimumStock"] = row.MinimumStock, ["maximumStock"] = row.MaximumStock,
+            ["productId"] = row.Id,
+            ["productCode"] = row.ProductCode,
+            ["productName"] = row.ProductName,
+            ["categoryName"] = row.CategoryName,
+            ["unitName"] = row.UnitName,
+            ["currentStock"] = row.CurrentStock,
+            ["minimumStock"] = row.MinimumStock,
+            ["maximumStock"] = row.MaximumStock,
             ["stockValue"] = row.CurrentStock * row.PurchasePrice
         };
     }

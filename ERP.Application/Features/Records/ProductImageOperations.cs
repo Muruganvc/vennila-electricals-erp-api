@@ -1,17 +1,21 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
 using FluentValidation;
 using MediatR;
 
 namespace ERP.Application.Features.Records;
 
-public sealed record SaveProductImageCommand(long ProductId, string FileName, string ContentType, long Size, Stream Content) : IRequest<string>;
+public sealed record SaveProductImageCommand(long ProductId, string FileName, string ContentType, long Size, Stream Content)
+    : IRequest<OperationResult<string>>;
 
 public sealed class SaveProductImageValidator : AbstractValidator<SaveProductImageCommand>
 {
     private static readonly IReadOnlyDictionary<string, string> SupportedTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
-        ["image/jpeg"] = ".jpg", ["image/png"] = ".png", ["image/webp"] = ".webp"
+        ["image/jpeg"] = ".jpg",
+        ["image/png"] = ".png",
+        ["image/webp"] = ".webp"
     };
 
     public SaveProductImageValidator()
@@ -26,16 +30,16 @@ public sealed class SaveProductImageValidator : AbstractValidator<SaveProductIma
 }
 
 public sealed class SaveProductImageHandler(IUnitOfWork unitOfWork, IProductImageStorage storage)
-    : IRequestHandler<SaveProductImageCommand, string>
+    : IRequestHandler<SaveProductImageCommand, OperationResult<string>>
 {
-    public async Task<string> Handle(SaveProductImageCommand command, CancellationToken cancellationToken)
+    public async Task<OperationResult<string>> Handle(SaveProductImageCommand command, CancellationToken cancellationToken)
     {
         if (await unitOfWork.Repository<Product>().FindAsync(cancellationToken, command.ProductId) is null)
-            throw new ValidationException("The selected product does not exist.");
+            return OperationResult<string>.ValidationFailure("The selected product does not exist.");
 
         var extension = SaveProductImageValidator.ExtensionFor(command.ContentType);
         if (string.IsNullOrEmpty(extension))
-            throw new ValidationException("Use a JPEG, PNG, or WebP image.");
+            return OperationResult<string>.ValidationFailure("Use a JPEG, PNG, or WebP image.");
         var key = await storage.SaveAsync(command.Content, extension, cancellationToken);
         var repository = unitOfWork.Repository<ProductImage>();
         var existing = await repository.GetListByIdAsync(item => item.ProductId == command.ProductId && item.IsPrimary, cancellationToken);
@@ -53,6 +57,6 @@ public sealed class SaveProductImageHandler(IUnitOfWork unitOfWork, IProductImag
         await unitOfWork.SaveChangesAsync(cancellationToken);
         foreach (var image in existing)
             await storage.DeleteAsync(image.StorageKey, cancellationToken);
-        return $"/api/products/{command.ProductId}/image";
+        return OperationResult<string>.Success($"/api/products/{command.ProductId}/image");
     }
 }

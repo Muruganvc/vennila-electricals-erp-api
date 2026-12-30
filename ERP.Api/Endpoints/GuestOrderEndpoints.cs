@@ -3,7 +3,6 @@ using ERP.Application.Features.Commerce;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
 using ERP.Api.Services;
-using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.RateLimiting;
@@ -23,14 +22,8 @@ public static class GuestOrderEndpoints
                 ParseInt(request.Query["page"], 1),
                 ParseInt(request.Query["pageSize"], 24),
                 request.Query["search"]);
-            try
-            {
-                return Results.Ok(await sender.Send(new StorefrontProductsQuery(pageQuery), token));
-            }
-            catch (ValidationException exception)
-            {
-                return ValidationProblemResults.ToProblem(exception);
-            }
+            return OperationResultHttpResults.ToHttpResult(
+                await sender.Send(new StorefrontProductsQuery(pageQuery), token));
         }).AllowAnonymous();
 
         api.MapGet("/storefront/products/{id:long}/image", GetPublicProductImage)
@@ -41,30 +34,25 @@ public static class GuestOrderEndpoints
             ISender sender,
             CancellationToken token) =>
         {
-            try
-            {
-                return Results.Ok(await sender.Send(new CreateGuestOrderCommand(request), token));
-            }
-            catch (ValidationException exception)
-            {
-                return ValidationProblemResults.ToProblem(exception);
-            }
+            return OperationResultHttpResults.ToHttpResult(
+                await sender.Send(new CreateGuestOrderCommand(request), token));
         }).AllowAnonymous().RequireRateLimiting(SubmissionRateLimitPolicy);
 
         api.MapGet("/guest-orders", async (HttpRequest request, ISender sender, CancellationToken token) =>
         {
             var page = new PageQuery(ParseInt(request.Query["page"], 1), ParseInt(request.Query["pageSize"], 20));
-            return Results.Ok(await sender.Send(new GuestOrdersQuery(page), token));
+            return OperationResultHttpResults.ToHttpResult(await sender.Send(new GuestOrdersQuery(page), token));
         }).RequireAuthorization("permission:sales.read");
 
         api.MapGet("/guest-orders/pending-count", async (ISender sender, CancellationToken token) =>
-            Results.Ok(await sender.Send(new PendingGuestOrderCountQuery(), token)))
+            OperationResultHttpResults.ToHttpResult(await sender.Send(new PendingGuestOrderCountQuery(), token)))
             .RequireAuthorization("permission:sales.read");
 
         api.MapPost("/guest-orders/{id:long}/review", async (long id, ISender sender, CancellationToken token) =>
         {
             var found = await sender.Send(new ReviewGuestOrderCommand(id), token);
-            return found ? Results.NoContent() : Results.NotFound();
+            return OperationResultHttpResults.ToHttpResult(
+                found, reviewed => reviewed ? Results.NoContent() : Results.NotFound());
         }).RequireAuthorization("permission:sales.create");
 
         return api;

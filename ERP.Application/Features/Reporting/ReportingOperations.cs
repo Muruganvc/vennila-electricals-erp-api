@@ -1,4 +1,5 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Application.Features.Commerce;
 using ERP.Domain.Entities;
 using FluentValidation;
@@ -7,9 +8,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Reporting;
 
-public sealed record RunReportQuery(string Key, DateOnly From, DateOnly To) : IRequest<ReportResult>;
+public sealed record RunReportQuery(string Key, DateOnly From, DateOnly To) : IRequest<OperationResult<ReportResult>>;
 public sealed record ReportResult(DateTimeOffset GeneratedAt, IReadOnlyList<Dictionary<string, object?>> Rows, IReadOnlyDictionary<string, decimal> Totals);
-public sealed record DashboardSummaryQuery : IRequest<Dictionary<string, object?>>;
+public sealed record DashboardSummaryQuery : IRequest<OperationResult<Dictionary<string, object?>>>;
 
 public sealed class RunReportValidator : AbstractValidator<RunReportQuery>
 {
@@ -27,9 +28,10 @@ public sealed class RunReportValidator : AbstractValidator<RunReportQuery>
     }
 }
 
-public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<RunReportQuery, ReportResult>
+public sealed class RunReportHandler(IUnitOfWork unitOfWork)
+    : IRequestHandler<RunReportQuery, OperationResult<ReportResult>>
 {
-    public async Task<ReportResult> Handle(RunReportQuery request, CancellationToken cancellationToken)
+    public async Task<OperationResult<ReportResult>> Handle(RunReportQuery request, CancellationToken cancellationToken)
     {
         var key = request.Key.ToLowerInvariant();
         var rows = key switch
@@ -52,7 +54,7 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
                 && (pair.Value is decimal or int or long))
             .GroupBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Sum(pair => Convert.ToDecimal(pair.Value, System.Globalization.CultureInfo.InvariantCulture)), StringComparer.OrdinalIgnoreCase);
-        return new ReportResult(DateTimeOffset.UtcNow, rows, totals);
+        return OperationResult<ReportResult>.Success(new ReportResult(DateTimeOffset.UtcNow, rows, totals));
     }
 
     private static async Task<List<Dictionary<string, object?>>> SalesRows(IUnitOfWork uow, RunReportQuery request, CancellationToken token)
@@ -95,12 +97,14 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var paidAmount = paid.GetValueOrDefault(invoice.Id);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["id"] = invoice.Id,
+                ["invoiceNumber"] = invoice.InvoiceNumber,
                 ["invoiceDate"] = invoice.InvoiceDate,
                 ["customerName"] = invoice.CustomerId is { } customerId ? customers.GetValueOrDefault(customerId, "Walk-in") : "Walk-in",
                 ["categoryName"] = firstProduct is null ? string.Empty : categories.GetValueOrDefault(firstProduct.CategoryId, string.Empty),
                 ["brandName"] = firstProduct?.BrandId is { } brandId ? brands.GetValueOrDefault(brandId, string.Empty) : string.Empty,
-                ["gstAmount"] = invoice.TaxAmount, ["amount"] = invoice.TotalAmount - invoice.TaxAmount,
+                ["gstAmount"] = invoice.TaxAmount,
+                ["amount"] = invoice.TotalAmount - invoice.TaxAmount,
                 ["totalAmount"] = invoice.TotalAmount,
                 ["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paidAmount, invoice.TotalAmount)
             };
@@ -126,9 +130,12 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var paidAmount = paid.GetValueOrDefault(invoice.Id);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
-                ["invoiceDate"] = invoice.InvoiceDate, ["supplierName"] = suppliers.GetValueOrDefault(invoice.SupplierId, string.Empty),
-                ["totalAmount"] = invoice.TotalAmount, ["paidAmount"] = paidAmount,
+                ["id"] = invoice.Id,
+                ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["invoiceDate"] = invoice.InvoiceDate,
+                ["supplierName"] = suppliers.GetValueOrDefault(invoice.SupplierId, string.Empty),
+                ["totalAmount"] = invoice.TotalAmount,
+                ["paidAmount"] = paidAmount,
                 ["balanceAmount"] = invoice.TotalAmount - paidAmount,
                 ["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paidAmount, invoice.TotalAmount)
             };
@@ -151,8 +158,10 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var cost = group.Sum(item => item.Quantity * (product?.PurchasePrice ?? 0m));
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["productCode"] = product?.ProductCode ?? string.Empty, ["productName"] = product?.ProductName ?? group.Key.CustomName ?? string.Empty,
-                ["quantitySold"] = group.Sum(item => item.Quantity), ["revenue"] = revenue,
+                ["productCode"] = product?.ProductCode ?? string.Empty,
+                ["productName"] = product?.ProductName ?? group.Key.CustomName ?? string.Empty,
+                ["quantitySold"] = group.Sum(item => item.Quantity),
+                ["revenue"] = revenue,
                 ["grossProfit"] = product is null ? null : revenue - cost
             };
         }).ToList();
@@ -174,11 +183,12 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
                 .ToDictionaryAsync(item => item.Id, item => item.Name, token);
         return lines.Where(line => line.ProductId.HasValue && products.ContainsKey(line.ProductId.Value))
             .GroupBy(line => products[line.ProductId.GetValueOrDefault()].CategoryId).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["categoryName"] = categories.GetValueOrDefault(group.Key, string.Empty),
-            ["invoiceCount"] = group.Select(item => item.SalesInvoiceId).Distinct().Count(),
-            ["quantitySold"] = group.Sum(item => item.Quantity), ["revenue"] = group.Sum(item => item.LineTotal)
-        }).ToList();
+            {
+                ["categoryName"] = categories.GetValueOrDefault(group.Key, string.Empty),
+                ["invoiceCount"] = group.Select(item => item.SalesInvoiceId).Distinct().Count(),
+                ["quantitySold"] = group.Sum(item => item.Quantity),
+                ["revenue"] = group.Sum(item => item.LineTotal)
+            }).ToList();
     }
 
     private static async Task<List<Dictionary<string, object?>>> BrandSales(IUnitOfWork uow, RunReportQuery request, CancellationToken token)
@@ -200,7 +210,8 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             {
                 ["brandName"] = brands.GetValueOrDefault(group.Key, string.Empty),
                 ["invoiceCount"] = group.Select(item => item.SalesInvoiceId).Distinct().Count(),
-                ["quantitySold"] = group.Sum(item => item.Quantity), ["revenue"] = group.Sum(item => item.LineTotal)
+                ["quantitySold"] = group.Sum(item => item.Quantity),
+                ["revenue"] = group.Sum(item => item.LineTotal)
             }).ToList();
     }
 
@@ -227,10 +238,14 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var quantity = balances.GetValueOrDefault(product.Id, product.OpeningStock);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["id"] = product.Id, ["productId"] = product.Id, ["productCode"] = product.ProductCode,
-                ["productName"] = product.ProductName, ["categoryName"] = categories.GetValueOrDefault(product.CategoryId, string.Empty),
+                ["id"] = product.Id,
+                ["productId"] = product.Id,
+                ["productCode"] = product.ProductCode,
+                ["productName"] = product.ProductName,
+                ["categoryName"] = categories.GetValueOrDefault(product.CategoryId, string.Empty),
                 ["brandName"] = product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId, string.Empty) : string.Empty,
-                ["currentStock"] = quantity, ["minimumStock"] = product.MinimumStock,
+                ["currentStock"] = quantity,
+                ["minimumStock"] = product.MinimumStock,
                 ["stockValue"] = quantity * product.PurchasePrice
             };
         }).Where(row => !onlyLow || (decimal)row["currentStock"]! > 0 && (decimal)row["currentStock"]! <= (decimal)row["minimumStock"]!).ToList();
@@ -248,10 +263,14 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
                 .ToDictionaryAsync(item => item.Id, item => item.ProductName, token);
         return movements.Select(item => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["id"] = item.Id, ["occurredAt"] = item.OccurredAt,
-            ["productName"] = products.GetValueOrDefault(item.ProductId, string.Empty), ["movementType"] = item.MovementType,
-            ["quantityIn"] = item.QuantityIn, ["quantityOut"] = item.QuantityOut,
-            ["balanceAfter"] = item.BalanceAfter, ["reference"] = item.ReferenceNumber ?? string.Empty
+            ["id"] = item.Id,
+            ["occurredAt"] = item.OccurredAt,
+            ["productName"] = products.GetValueOrDefault(item.ProductId, string.Empty),
+            ["movementType"] = item.MovementType,
+            ["quantityIn"] = item.QuantityIn,
+            ["quantityOut"] = item.QuantityOut,
+            ["balanceAfter"] = item.BalanceAfter,
+            ["reference"] = item.ReferenceNumber ?? string.Empty
         }).ToList();
     }
 
@@ -273,9 +292,14 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var pr = purchaseReturns.Where(item => item.ReturnDate.Year == month.Year && item.ReturnDate.Month == month.Month).Sum(item => item.TotalAmount);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["period"] = month.ToString("yyyy-MM"), ["sales"] = s, ["salesReturns"] = sr,
-                ["purchases"] = p, ["purchaseReturns"] = pr, ["expenses"] = 0m,
-                ["grossProfit"] = s - sr - p + pr, ["netProfit"] = s - sr - p + pr
+                ["period"] = month.ToString("yyyy-MM"),
+                ["sales"] = s,
+                ["salesReturns"] = sr,
+                ["purchases"] = p,
+                ["purchaseReturns"] = pr,
+                ["expenses"] = 0m,
+                ["grossProfit"] = s - sr - p + pr,
+                ["netProfit"] = s - sr - p + pr
             };
         }).ToList();
     }
@@ -290,8 +314,12 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var tax = group.Sum(item => item.TaxAmount);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["hsnCode"] = group.Key, ["taxableValue"] = taxable,
-                ["cgst"] = tax / 2m, ["sgst"] = tax / 2m, ["igst"] = 0m, ["totalTax"] = tax
+                ["hsnCode"] = group.Key,
+                ["taxableValue"] = taxable,
+                ["cgst"] = tax / 2m,
+                ["sgst"] = tax / 2m,
+                ["igst"] = 0m,
+                ["totalTax"] = tax
             };
         }).ToList();
     }
@@ -303,23 +331,35 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
             var invoices = await InvoiceListHandler.SalesRecords(uow, token);
             var result = invoices.Where(item => Convert.ToDecimal(item["balanceAmount"]) > 0).Select(item => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["partyName"] = item["customerName"], ["invoiceNumber"] = item["invoiceNumber"], ["invoiceDate"] = item["invoiceDate"],
-                ["dueDate"] = item["invoiceDate"], ["totalAmount"] = item["totalAmount"], ["paidAmount"] = item["paidAmount"], ["balanceAmount"] = item["balanceAmount"]
+                ["partyName"] = item["customerName"],
+                ["invoiceNumber"] = item["invoiceNumber"],
+                ["invoiceDate"] = item["invoiceDate"],
+                ["dueDate"] = item["invoiceDate"],
+                ["totalAmount"] = item["totalAmount"],
+                ["paidAmount"] = item["paidAmount"],
+                ["balanceAmount"] = item["balanceAmount"]
             }).ToList();
             return result;
         }
         var purchases = await InvoiceListHandler.PurchaseRecords(uow, token);
         return purchases.Where(item => Convert.ToDecimal(item["balanceAmount"]) > 0).Select(item => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["partyName"] = item["supplierName"], ["invoiceNumber"] = item["invoiceNumber"], ["invoiceDate"] = item["invoiceDate"],
-            ["dueDate"] = item["invoiceDate"], ["totalAmount"] = item["totalAmount"], ["paidAmount"] = item["paidAmount"], ["balanceAmount"] = item["balanceAmount"]
+            ["partyName"] = item["supplierName"],
+            ["invoiceNumber"] = item["invoiceNumber"],
+            ["invoiceDate"] = item["invoiceDate"],
+            ["dueDate"] = item["invoiceDate"],
+            ["totalAmount"] = item["totalAmount"],
+            ["paidAmount"] = item["paidAmount"],
+            ["balanceAmount"] = item["balanceAmount"]
         }).ToList();
     }
 }
 
-public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHandler<DashboardSummaryQuery, Dictionary<string, object?>>
+public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork)
+    : IRequestHandler<DashboardSummaryQuery, OperationResult<Dictionary<string, object?>>>
 {
-    public async Task<Dictionary<string, object?>> Handle(DashboardSummaryQuery request, CancellationToken cancellationToken)
+    public async Task<OperationResult<Dictionary<string, object?>>> Handle(
+        DashboardSummaryQuery request, CancellationToken cancellationToken)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var monthStart = new DateOnly(today.Year, today.Month, 1);
@@ -411,23 +451,31 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
         }).ToArray();
         var recentSales = recentSalesRows.Select(item => new Dictionary<string, object?>
         {
-            ["id"] = item.Id, ["reference"] = item.InvoiceNumber,
-            ["partyName"] = item.CustomerName, ["date"] = item.InvoiceDate,
-            ["amount"] = item.TotalAmount, ["status"] = item.Status
+            ["id"] = item.Id,
+            ["reference"] = item.InvoiceNumber,
+            ["partyName"] = item.CustomerName,
+            ["date"] = item.InvoiceDate,
+            ["amount"] = item.TotalAmount,
+            ["status"] = item.Status
         }).ToArray();
         var recentPurchases = recentPurchaseRows.Select(item => new Dictionary<string, object?>
         {
-            ["id"] = item.Id, ["reference"] = item.InvoiceNumber,
+            ["id"] = item.Id,
+            ["reference"] = item.InvoiceNumber,
             ["partyName"] = item.SupplierName,
-            ["date"] = item.InvoiceDate, ["amount"] = item.TotalAmount, ["status"] = item.Status
+            ["date"] = item.InvoiceDate,
+            ["amount"] = item.TotalAmount,
+            ["status"] = item.Status
         }).ToArray();
         var topProducts = topProductSales.Select(group =>
         {
             var product = group.ProductId is { } productId ? productById.GetValueOrDefault(productId) : null;
             return new Dictionary<string, object?>
             {
-                ["id"] = group.ProductId, ["productName"] = product?.ProductName ?? group.ProductName ?? string.Empty,
-                ["productCode"] = product?.ProductCode ?? string.Empty, ["quantitySold"] = group.QuantitySold,
+                ["id"] = group.ProductId,
+                ["productName"] = product?.ProductName ?? group.ProductName ?? string.Empty,
+                ["productCode"] = product?.ProductCode ?? string.Empty,
+                ["quantitySold"] = group.QuantitySold,
                 ["revenue"] = group.Revenue
             };
         }).ToArray();
@@ -438,9 +486,10 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
         var chartPurchases = labels.Select(month => purchases
             .Where(item => item.Key.Year == month.Year && item.Key.Month == month.Month)
             .Sum(item => item.Value)).ToArray();
-        return new Dictionary<string, object?>
+        return OperationResult<Dictionary<string, object?>>.Success(new Dictionary<string, object?>
         {
-            ["totalProducts"] = products.Count, ["totalCategories"] = categories,
+            ["totalProducts"] = products.Count,
+            ["totalCategories"] = categories,
             ["totalStockValue"] = stockByActiveProduct.Sum(item => item.Quantity * item.Product.PurchasePrice),
             ["todaysSales"] = sales.GetValueOrDefault(today),
             ["todaysPurchases"] = purchases.GetValueOrDefault(today),
@@ -449,8 +498,9 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
             ["lowStockProducts"] = stockByActiveProduct.Count(item => item.Quantity > 0 && item.Quantity <= item.Product.MinimumStock),
             ["outOfStockProducts"] = stockByActiveProduct.Count(item => item.Quantity <= 0),
             ["salesPurchases"] = new { labels = labels.Select(item => item.ToString("MMM yyyy")).ToArray(), sales = chartSales, purchases = chartPurchases },
-            ["recentSales"] = recentSales, ["recentPurchases"] = recentPurchases,
+            ["recentSales"] = recentSales,
+            ["recentPurchases"] = recentPurchases,
             ["topSellingProducts"] = topProducts
-        };
+        });
     }
 }

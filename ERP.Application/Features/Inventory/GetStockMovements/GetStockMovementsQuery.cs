@@ -1,4 +1,5 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
 using MediatR;
@@ -6,7 +7,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Inventory;
 
-public sealed record StockMovementsQuery(PageQuery Page, long? ProductId) : IRequest<PageResult<Dictionary<string, object?>>>;
+public sealed record StockMovementsQuery(PageQuery Page, long? ProductId)
+    : IRequest<OperationResult<PageResult<Dictionary<string, object?>>>>;
 
 internal sealed record StockMovementRow(
     long Id,
@@ -21,9 +23,10 @@ internal sealed record StockMovementRow(
     string? Note);
 
 public sealed class StockMovementsHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<StockMovementsQuery, PageResult<Dictionary<string, object?>>>
+    : IRequestHandler<StockMovementsQuery, OperationResult<PageResult<Dictionary<string, object?>>>>
 {
-    public async Task<PageResult<Dictionary<string, object?>>> Handle(StockMovementsQuery request, CancellationToken cancellationToken)
+    public async Task<OperationResult<PageResult<Dictionary<string, object?>>>> Handle(
+        StockMovementsQuery request, CancellationToken cancellationToken)
     {
         var movementsQuery = unitOfWork.Repository<StockMovement>().Query()
             .Where(item => request.ProductId == null || item.ProductId == request.ProductId);
@@ -55,8 +58,8 @@ public sealed class StockMovementsHandler(IUnitOfWork unitOfWork)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
-            return new PageResult<Dictionary<string, object?>>(
-                pageRows.Select(ToRecord).ToArray(), totalCount, page, pageSize);
+            return OperationResult<PageResult<Dictionary<string, object?>>>.Success(
+                new PageResult<Dictionary<string, object?>>(pageRows.Select(ToRecord).ToArray(), totalCount, page, pageSize));
         }
 
         var movements = await movementsQuery
@@ -68,31 +71,41 @@ public sealed class StockMovementsHandler(IUnitOfWork unitOfWork)
                 .ToDictionaryAsync(item => item.Id, item => item.ProductName, cancellationToken);
         var items = movements.Select(item => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["id"] = item.Id, ["productId"] = item.ProductId,
+            ["id"] = item.Id,
+            ["productId"] = item.ProductId,
             ["productName"] = products.GetValueOrDefault(item.ProductId, string.Empty),
             ["movementType"] = item.MovementType switch { "TransferIn" => "Transfer In", "TransferOut" => "Transfer Out", _ => item.MovementType },
-            ["quantityIn"] = item.QuantityIn, ["quantityOut"] = item.QuantityOut, ["balanceAfter"] = item.BalanceAfter,
+            ["quantityIn"] = item.QuantityIn,
+            ["quantityOut"] = item.QuantityOut,
+            ["balanceAfter"] = item.BalanceAfter,
             ["reference"] = item.ReferenceNumber ?? item.ReferenceType ?? string.Empty,
-            ["occurredAt"] = item.OccurredAt, ["note"] = item.Note
+            ["occurredAt"] = item.OccurredAt,
+            ["note"] = item.Note
         }).ToList();
         items = StockPageBuilder.FilterSort(items, request.Page);
-        return StockPageBuilder.Paginate(items, request.Page);
+        return OperationResult<PageResult<Dictionary<string, object?>>>.Success(
+            StockPageBuilder.Paginate(items, request.Page));
     }
 
     private static Dictionary<string, object?> ToRecord(StockMovementRow row)
     {
         return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["id"] = row.Id, ["productId"] = row.ProductId, ["productName"] = row.ProductName,
+            ["id"] = row.Id,
+            ["productId"] = row.ProductId,
+            ["productName"] = row.ProductName,
             ["movementType"] = row.MovementType switch
             {
                 "TransferIn" => "Transfer In",
                 "TransferOut" => "Transfer Out",
                 _ => row.MovementType
             },
-            ["quantityIn"] = row.QuantityIn, ["quantityOut"] = row.QuantityOut,
-            ["balanceAfter"] = row.BalanceAfter, ["reference"] = row.Reference,
-            ["occurredAt"] = row.OccurredAt, ["note"] = row.Note
+            ["quantityIn"] = row.QuantityIn,
+            ["quantityOut"] = row.QuantityOut,
+            ["balanceAfter"] = row.BalanceAfter,
+            ["reference"] = row.Reference,
+            ["occurredAt"] = row.OccurredAt,
+            ["note"] = row.Note
         };
     }
 }

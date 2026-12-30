@@ -1,14 +1,14 @@
 using System.Text.Json;
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
-using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Records;
 
 internal static class RecordRelationships
 {
-    public static async Task ApplyAsync<TEntity>(
+    public static async Task<OperationResult<bool>> ApplyAsync<TEntity>(
         IUnitOfWork unitOfWork,
         TEntity entity,
         JsonElement body,
@@ -41,33 +41,41 @@ internal static class RecordRelationships
             if (existingPermissionIds.Except(requestedPermissionIds).Any() || requestedPermissionIds.Except(existingPermissionIds).Any())
                 await unitOfWork.SaveChangesAsync(cancellationToken);
         }
-        else if (entity is Brand brand && TryReadCategoryIds(body, out var categoryIds))
+        else if (entity is Brand brand)
         {
-            if (categoryIds.Length > 0 && await unitOfWork.Repository<Category>().Query()
-                    .CountAsync(item => categoryIds.Contains(item.Id), cancellationToken) != categoryIds.Length)
-                throw new ValidationException("One or more selected categories do not exist.");
+            var parsedCategoryIds = ReadCategoryIds(body);
+            if (!parsedCategoryIds.IsSuccess)
+                return OperationResult<bool>.ValidationFailure(parsedCategoryIds.Errors);
 
-            var productsUsingUnmappedCategories = categoryIds.Length == 0
-                ? await unitOfWork.Repository<Product>().Query().AnyAsync(item => item.BrandId == brand.Id, cancellationToken)
-                : await unitOfWork.Repository<Product>().Query()
-                    .AnyAsync(item => item.BrandId == brand.Id && !categoryIds.Contains(item.CategoryId), cancellationToken);
-            if (productsUsingUnmappedCategories)
-                throw new ValidationException("Categories assigned to existing products cannot be removed from this brand.");
-
-            var repository = unitOfWork.Repository<BrandCategory>();
-            var existing = await repository.GetListByIdAsync(item => item.BrandId == brand.Id, cancellationToken);
-            var existingCategoryIds = existing.Select(item => item.CategoryId).ToHashSet();
-            var requestedCategoryIds = categoryIds.ToHashSet();
-            foreach (var removed in existing.Where(item => !requestedCategoryIds.Contains(item.CategoryId)))
-                repository.Remove(removed);
-            await repository.AddRangeAsync(requestedCategoryIds.Except(existingCategoryIds).Select(categoryId => new BrandCategory
+            if (parsedCategoryIds.Value is { } categoryIds)
             {
-                BrandId = brand.Id,
-                CategoryId = categoryId
-            }), cancellationToken);
-            if (existingCategoryIds.Except(requestedCategoryIds).Any() || requestedCategoryIds.Except(existingCategoryIds).Any())
-                await unitOfWork.SaveChangesAsync(cancellationToken);
+                if (categoryIds.Length > 0 && await unitOfWork.Repository<Category>().Query()
+                        .CountAsync(item => categoryIds.Contains(item.Id), cancellationToken) != categoryIds.Length)
+                    return OperationResult<bool>.ValidationFailure("One or more selected categories do not exist.");
+
+                var productsUsingUnmappedCategories = categoryIds.Length == 0
+                    ? await unitOfWork.Repository<Product>().Query().AnyAsync(item => item.BrandId == brand.Id, cancellationToken)
+                    : await unitOfWork.Repository<Product>().Query()
+                        .AnyAsync(item => item.BrandId == brand.Id && !categoryIds.Contains(item.CategoryId), cancellationToken);
+                if (productsUsingUnmappedCategories)
+                    return OperationResult<bool>.ValidationFailure("Categories assigned to existing products cannot be removed from this brand.");
+
+                var repository = unitOfWork.Repository<BrandCategory>();
+                var existing = await repository.GetListByIdAsync(item => item.BrandId == brand.Id, cancellationToken);
+                var existingCategoryIds = existing.Select(item => item.CategoryId).ToHashSet();
+                var requestedCategoryIds = categoryIds.ToHashSet();
+                foreach (var removed in existing.Where(item => !requestedCategoryIds.Contains(item.CategoryId)))
+                    repository.Remove(removed);
+                await repository.AddRangeAsync(requestedCategoryIds.Except(existingCategoryIds).Select(categoryId => new BrandCategory
+                {
+                    BrandId = brand.Id,
+                    CategoryId = categoryId
+                }), cancellationToken);
+                if (existingCategoryIds.Except(requestedCategoryIds).Any() || requestedCategoryIds.Except(existingCategoryIds).Any())
+                    await unitOfWork.SaveChangesAsync(cancellationToken);
+            }
         }
+        return OperationResult<bool>.Success(true);
     }
 
     private static bool TryReadIds(JsonElement body, string propertyName, out long[] ids)
@@ -93,17 +101,16 @@ internal static class RecordRelationships
         return true;
     }
 
-    private static bool TryReadCategoryIds(JsonElement body, out long[] ids)
+    private static OperationResult<long[]?> ReadCategoryIds(JsonElement body)
     {
-        ids = [];
         if (body.ValueKind != JsonValueKind.Object)
-            return false;
+            return OperationResult<long[]?>.Success(null);
 
         var property = body.EnumerateObject().FirstOrDefault(item => item.Name.Equals("categoryIds", StringComparison.OrdinalIgnoreCase));
         if (property.Value.ValueKind == JsonValueKind.Undefined)
-            return false;
+            return OperationResult<long[]?>.Success(null);
         if (property.Value.ValueKind != JsonValueKind.Array)
-            throw new ValidationException("Categories must be provided as a list.");
+            return OperationResult<long[]?>.ValidationFailure("Categories must be provided as a list.");
 
         var parsedIds = new List<long>();
         foreach (var item in property.Value.EnumerateArray())
@@ -112,21 +119,20 @@ internal static class RecordRelationships
             if (item.ValueKind == JsonValueKind.Number)
             {
                 if (!item.TryGetInt64(out id) || id <= 0)
-                    throw new ValidationException("One or more selected categories are invalid.");
+                    return OperationResult<long[]?>.ValidationFailure("One or more selected categories are invalid.");
             }
             else if (item.ValueKind == JsonValueKind.String)
             {
                 if (!long.TryParse(item.GetString(), out id) || id <= 0)
-                    throw new ValidationException("One or more selected categories are invalid.");
+                    return OperationResult<long[]?>.ValidationFailure("One or more selected categories are invalid.");
             }
             else
             {
-                throw new ValidationException("One or more selected categories are invalid.");
+                return OperationResult<long[]?>.ValidationFailure("One or more selected categories are invalid.");
             }
             parsedIds.Add(id);
         }
 
-        ids = parsedIds.Distinct().ToArray();
-        return true;
+        return OperationResult<long[]?>.Success(parsedIds.Distinct().ToArray());
     }
 }

@@ -1,4 +1,5 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using MediatR;
@@ -6,14 +7,14 @@ using MediatR;
 namespace ERP.Application.Features.Records;
 
 public sealed record ListRecordsQuery<TEntity>(PageQuery Query)
-    : IRequest<PageResult<Dictionary<string, object?>>>
+    : IRequest<OperationResult<PageResult<Dictionary<string, object?>>>>
     where TEntity : Entity;
 
 public sealed class ListRecordsHandler<TEntity>(IUnitOfWork unitOfWork)
-    : IRequestHandler<ListRecordsQuery<TEntity>, PageResult<Dictionary<string, object?>>>
+    : IRequestHandler<ListRecordsQuery<TEntity>, OperationResult<PageResult<Dictionary<string, object?>>>>
     where TEntity : Entity
 {
-    public async Task<PageResult<Dictionary<string, object?>>> Handle(
+    public async Task<OperationResult<PageResult<Dictionary<string, object?>>>> Handle(
         ListRecordsQuery<TEntity> request,
         CancellationToken cancellationToken)
     {
@@ -27,6 +28,7 @@ public sealed class ListRecordsHandler<TEntity>(IUnitOfWork unitOfWork)
         var entities = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         var items = entities.Select(RecordMapper.ToRecord).ToArray();
         await RecordEnricher.EnrichAsync(unitOfWork, entities, items, cancellationToken);
-        return new PageResult<Dictionary<string, object?>>(items, count, page, pageSize);
+        return OperationResult<PageResult<Dictionary<string, object?>>>.Success(
+            new PageResult<Dictionary<string, object?>>(items, count, page, pageSize));
     }
 }

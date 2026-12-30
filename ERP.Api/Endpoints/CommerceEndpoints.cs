@@ -1,8 +1,8 @@
 using ERP.Application.Features.Commerce;
 using ERP.Application.Features.Records;
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
-using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -131,25 +131,26 @@ public static class CommerceEndpoints
         endpoints.MapGet(route, async (HttpRequest request, ISender sender, CancellationToken token) =>
         {
             var result = await sender.Send(new InvoiceListQuery(ReadPageQuery(request), isSales), token);
-            return Results.Ok(result);
+            return OperationResultHttpResults.ToHttpResult(result);
         }).RequireAuthorization($"permission:{(isSales ? "sales" : "purchases")}.read");
         endpoints.MapGet($"{route}/{{id:long}}", async (long id, ISender sender, CancellationToken token) =>
         {
             var result = await sender.Send(new InvoiceDetailQuery(id, isSales), token);
-            return result is null ? Results.NotFound() : Results.Ok(result);
+            return OperationResultHttpResults.ToHttpResult(
+                result, record => record is null ? Results.NotFound() : Results.Ok(record));
         }).RequireAuthorization($"permission:{(isSales ? "sales" : "purchases")}.read");
         if (isSales)
             endpoints.MapPost(route, async (CreateSalesInvoiceRequest request, ISender sender, CancellationToken token) =>
-            {
-                try { return Results.Created($"{route}", await sender.Send(new CreateSalesInvoiceCommand(request), token)); }
-                catch (ValidationException exception) { return ValidationProblem(exception); }
-            }).RequireAuthorization("permission:sales.create");
+                OperationResultHttpResults.ToHttpResult(
+                    await sender.Send(new CreateSalesInvoiceCommand(request), token),
+                    record => Results.Created($"{route}", record)))
+                .RequireAuthorization("permission:sales.create");
         else
             endpoints.MapPost(route, async (CreatePurchaseInvoiceRequest request, ISender sender, CancellationToken token) =>
-            {
-                try { return Results.Created($"{route}", await sender.Send(new CreatePurchaseInvoiceCommand(request), token)); }
-                catch (ValidationException exception) { return ValidationProblem(exception); }
-            }).RequireAuthorization("permission:purchases.create");
+                OperationResultHttpResults.ToHttpResult(
+                    await sender.Send(new CreatePurchaseInvoiceCommand(request), token),
+                    record => Results.Created($"{route}", record)))
+                .RequireAuthorization("permission:purchases.create");
     }
 
     private static void MapDocumentResource(IEndpointRouteBuilder endpoints, string route, string kind)
@@ -161,15 +162,11 @@ public static class CommerceEndpoints
         }).RequireAuthorization($"permission:{kind switch { "sales-returns" => "sales", "purchase-returns" => "purchases", "customer-payments" => "customer-payments", _ => "supplier-payments" }}.read");
     }
 
-    private static async Task<IResult> SendCommand<TCommand>(TCommand command, ISender sender, CancellationToken token)
-        where TCommand : notnull
+    private static async Task<IResult> SendCommand(
+        IRequest<OperationResult<bool>> command, ISender sender, CancellationToken token)
     {
-        try
-        {
-            await sender.Send(command, token);
-            return Results.NoContent();
-        }
-        catch (ValidationException exception) { return ValidationProblem(exception); }
+        var result = await sender.Send(command, token);
+        return OperationResultHttpResults.ToHttpResult(result, _ => Results.NoContent());
     }
 
     private static PageQuery ReadPageQuery(HttpRequest request)
@@ -180,8 +177,6 @@ public static class CommerceEndpoints
         return new PageQuery(ParseInt(request.Query["page"], 1), ParseInt(request.Query["pageSize"], 10),
             request.Query["search"], request.Query["sortBy"], request.Query["sortDirection"], filters);
     }
-
-    private static IResult ValidationProblem(ValidationException exception) => ValidationProblemResults.ToProblem(exception);
 
     private static int ParseInt(string? value, int fallback) => int.TryParse(value, out var parsed) ? parsed : fallback;
 }

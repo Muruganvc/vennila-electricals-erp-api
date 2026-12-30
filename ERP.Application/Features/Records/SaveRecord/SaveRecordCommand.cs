@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Domain.Entities;
 using FluentValidation;
 using MediatR;
@@ -10,14 +11,14 @@ using Microsoft.EntityFrameworkCore;
 namespace ERP.Application.Features.Records;
 
 public sealed record SaveRecordCommand<TEntity>(long? Id, JsonElement Body)
-    : IRequest<Dictionary<string, object?>?>
+    : IRequest<OperationResult<Dictionary<string, object?>?>>
     where TEntity : Entity, new();
 
 public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPasswordHasher<AppUser> passwordHasher)
-    : IRequestHandler<SaveRecordCommand<TEntity>, Dictionary<string, object?>?>
+    : IRequestHandler<SaveRecordCommand<TEntity>, OperationResult<Dictionary<string, object?>?>>
     where TEntity : Entity, new()
 {
-    public async Task<Dictionary<string, object?>?> Handle(
+    public async Task<OperationResult<Dictionary<string, object?>?>> Handle(
         SaveRecordCommand<TEntity> request,
         CancellationToken cancellationToken)
     {
@@ -26,13 +27,13 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
             ? new TEntity()
             : await repository.FindAsync(cancellationToken, request.Id.Value);
         if (entity is null)
-            return null;
+            return OperationResult<Dictionary<string, object?>?>.Success(null);
 
         if (request.Id is not null && entity is Product existingProduct &&
             TryReadOpeningStock(request.Body, out var requestedOpeningStock) &&
             requestedOpeningStock != existingProduct.OpeningStock)
         {
-            throw new ValidationException(
+            return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
                 "Opening stock can only be set when creating a product. Use an inventory adjustment to change on-hand stock.");
         }
 
@@ -42,24 +43,26 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
             if (entity is Product candidateProduct && candidateProduct.BrandId is { } brandId &&
                 !await unitOfWork.Repository<BrandCategory>().Query()
                     .AnyAsync(item => item.BrandId == brandId && item.CategoryId == candidateProduct.CategoryId, token))
-                throw new ValidationException("The selected category is not assigned to this brand or company.");
+                return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
+                    "The selected category is not assigned to this brand or company.");
             if (entity is Employee employee)
             {
                 if (request.Id is null)
                     employee.EmployeeCode = $"PENDING-{Guid.NewGuid():N}";
                 if (await unitOfWork.Repository<Employee>().Query()
                         .AnyAsync(item => item.Id != employee.Id && item.EmployeeCode == employee.EmployeeCode, token))
-                    throw new ValidationException("Employee code must be unique.");
+                    return OperationResult<Dictionary<string, object?>?>.ValidationFailure("Employee code must be unique.");
                 if (employee.UserId is { } userId && await unitOfWork.Repository<Employee>().Query()
                         .AnyAsync(item => item.Id != employee.Id && item.UserId == userId, token))
-                    throw new ValidationException("A login account can be linked to only one employee.");
+                    return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
+                        "A login account can be linked to only one employee.");
             }
             if (entity is Supplier supplier && request.Id is null)
                 supplier.Code = $"PENDING-{Guid.NewGuid():N}";
             if (entity is LeaveType leaveType &&
                 await unitOfWork.Repository<LeaveType>().Query()
                     .AnyAsync(item => item.Id != leaveType.Id && item.Code == leaveType.Code, token))
-                throw new ValidationException("Leave type code must be unique.");
+                return OperationResult<Dictionary<string, object?>?>.ValidationFailure("Leave type code must be unique.");
 
             string? temporaryPassword = null;
             if (entity is AppUser user && request.Id is null)
@@ -68,9 +71,16 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                     ? passwordValue.GetString()
                     : null;
                 if (string.IsNullOrWhiteSpace(requestedPassword))
-                    temporaryPassword = BuildDefaultUserPassword(user.Email);
+                {
+                    var localPart = user.Email.Split('@', 2)[0].Trim();
+                    if (string.IsNullOrWhiteSpace(localPart))
+                        return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
+                            "A valid email address is required to generate the initial password.");
+                    temporaryPassword = $"${localPart}$";
+                }
                 else if (requestedPassword.Length < 12 || requestedPassword.Length > 256)
-                    throw new ValidationException("The initial password must be between 12 and 256 characters.");
+                    return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
+                        "The initial password must be between 12 and 256 characters.");
                 user.PasswordHash = passwordHasher.HashPassword(user, requestedPassword ?? temporaryPassword!);
             }
             if (request.Id is null)
@@ -84,7 +94,8 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 createdEmployee.EmployeeCode = $"EMP-{createdEmployee.Id.ToString(CultureInfo.InvariantCulture)}";
                 if (await unitOfWork.Repository<Employee>().Query()
                         .AnyAsync(item => item.Id != createdEmployee.Id && item.EmployeeCode == createdEmployee.EmployeeCode, token))
-                    throw new ValidationException("The generated employee code already exists.");
+                    return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
+                        "The generated employee code already exists.");
                 await unitOfWork.SaveChangesAsync(token);
             }
             if (request.Id is null && entity is Supplier createdSupplier)
@@ -92,26 +103,25 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 createdSupplier.Code = $"SUP-{createdSupplier.Id.ToString("D2", CultureInfo.InvariantCulture)}";
                 if (await unitOfWork.Repository<Supplier>().Query()
                         .AnyAsync(item => item.Id != createdSupplier.Id && item.Code == createdSupplier.Code, token))
-                    throw new ValidationException("The generated supplier code already exists.");
+                    return OperationResult<Dictionary<string, object?>?>.ValidationFailure(
+                        "The generated supplier code already exists.");
                 await unitOfWork.SaveChangesAsync(token);
             }
-            await RecordRelationships.ApplyAsync(unitOfWork, entity, request.Body, token);
+            var relationships = await RecordRelationships.ApplyAsync(unitOfWork, entity, request.Body, token);
+            if (!relationships.IsSuccess)
+                return OperationResult<Dictionary<string, object?>?>.ValidationFailure(relationships.Errors);
             if (request.Id is null && entity is Product product && product.OpeningStock > 0)
-                await AddOpeningStockAsync(product, token);
+            {
+                var openingStock = await AddOpeningStockAsync(product, token);
+                if (!openingStock.IsSuccess)
+                    return OperationResult<Dictionary<string, object?>?>.ValidationFailure(openingStock.Errors);
+            }
 
             var result = RecordMapper.ToRecord(entity);
             if (temporaryPassword is not null)
                 result["temporaryPassword"] = temporaryPassword;
-            return result;
+            return OperationResult<Dictionary<string, object?>?>.Success(result);
         }, cancellationToken);
-    }
-
-    private static string BuildDefaultUserPassword(string email)
-    {
-        var localPart = email.Split('@', 2)[0].Trim();
-        if (string.IsNullOrWhiteSpace(localPart))
-            throw new ValidationException("A valid email address is required to generate the initial password.");
-        return $"${localPart}$";
     }
 
     private static bool TryReadOpeningStock(JsonElement body, out decimal value)
@@ -131,11 +141,13 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
         return false;
     }
 
-    private async Task AddOpeningStockAsync(Product product, CancellationToken cancellationToken)
+    private async Task<OperationResult<bool>> AddOpeningStockAsync(Product product, CancellationToken cancellationToken)
     {
         var location = await unitOfWork.Repository<StockLocation>().Query()
             .Where(item => item.IsActive).OrderBy(item => item.Id).FirstOrDefaultAsync(cancellationToken)
-            ?? throw new ValidationException("Create an active stock location before entering opening stock.");
+            ;
+        if (location is null)
+            return OperationResult<bool>.ValidationFailure("Create an active stock location before entering opening stock.");
         await unitOfWork.Repository<StockBalance>().AddAsync(new StockBalance
         {
             ProductId = product.Id,
@@ -154,6 +166,7 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
             ReferenceNumber = $"OPEN-{product.Id}"
         }, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        return OperationResult<bool>.Success(true);
     }
 }
 

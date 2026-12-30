@@ -147,8 +147,14 @@ public static class LookupEndpoints
             .Where(item => item.IsActive && item.Barcode == code.Trim())
             .Select(item => new
             {
-                item.Id, item.ProductName, item.BrandId, item.ProductCode,
-                item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage
+                item.Id,
+                item.ProductName,
+                item.BrandId,
+                item.ProductCode,
+                item.Barcode,
+                item.PurchasePrice,
+                item.SellingPrice,
+                item.GstPercentage
             })
             .FirstOrDefaultAsync(cancellationToken);
         if (product is null)
@@ -182,8 +188,14 @@ public static class LookupEndpoints
             .OrderBy(item => item.ProductName)
             .Select(item => new
             {
-                item.Id, item.ProductName, item.BrandId, item.ProductCode,
-                item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage,
+                item.Id,
+                item.ProductName,
+                item.BrandId,
+                item.ProductCode,
+                item.Barcode,
+                item.PurchasePrice,
+                item.SellingPrice,
+                item.GstPercentage,
                 item.OpeningStock
             })
             .ToListAsync(cancellationToken);

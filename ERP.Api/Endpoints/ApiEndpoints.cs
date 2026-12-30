@@ -66,7 +66,8 @@ public static class ApiEndpoints
             return Results.NotFound();
 
         var record = await sender.Send(new GetRecordQuery<CompanyProfile>(profile.Id), cancellationToken);
-        return record is null ? Results.NotFound() : Results.Ok(record);
+        return OperationResultHttpResults.ToHttpResult(
+            record, value => value is null ? Results.NotFound() : Results.Ok(value));
     }
 
     private static async Task<IResult> UpdateCompanyProfile(
@@ -75,17 +76,11 @@ public static class ApiEndpoints
         ISender sender,
         CancellationToken cancellationToken)
     {
-        try
-        {
-            var profile = (await unitOfWork.Repository<CompanyProfile>().ListAsync(cancellationToken: cancellationToken))
-                .FirstOrDefault(item => item.IsSingleton);
-            var result = await sender.Send(new SaveRecordCommand<CompanyProfile>(profile?.Id, body), cancellationToken);
-            return result is null ? Results.Problem("The company profile could not be saved.") : Results.Ok(result);
-        }
-        catch (FluentValidation.ValidationException exception)
-        {
-            return ValidationProblemResults.ToProblem(exception);
-        }
+        var profile = (await unitOfWork.Repository<CompanyProfile>().ListAsync(cancellationToken: cancellationToken))
+            .FirstOrDefault(item => item.IsSingleton);
+        var result = await sender.Send(new SaveRecordCommand<CompanyProfile>(profile?.Id, body), cancellationToken);
+        return OperationResultHttpResults.ToHttpResult(
+            result, value => value is null ? Results.Problem("The company profile could not be saved.") : Results.Ok(value));
     }
 
     private static async Task<IResult> GetProductImage(

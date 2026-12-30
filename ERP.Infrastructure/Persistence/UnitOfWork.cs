@@ -1,4 +1,5 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -53,6 +54,11 @@ public sealed class UnitOfWork(DbContext context) : IUnitOfWork
         try
         {
             var result = await operation(cancellationToken);
+            if (result is IOperationResult { IsSuccess: false })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return result;
+            }
             await transaction.CommitAsync(cancellationToken);
             return result;
         }

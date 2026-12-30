@@ -1,4 +1,5 @@
 using ERP.Application.Abstractions.Persistence;
+using ERP.Application.Abstractions.Results;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
 using FluentValidation;
@@ -34,11 +35,11 @@ public sealed record GuestOrderRecord(
     decimal TotalAmount,
     IReadOnlyList<GuestOrderLineRecord> Lines);
 
-public sealed record StorefrontProductsQuery(PageQuery Page) : IRequest<PageResult<StorefrontProduct>>;
-public sealed record CreateGuestOrderCommand(CreateGuestOrderRequest Request) : IRequest<GuestOrderReceipt>;
-public sealed record GuestOrdersQuery(PageQuery Page) : IRequest<PageResult<GuestOrderRecord>>;
-public sealed record PendingGuestOrderCountQuery : IRequest<int>;
-public sealed record ReviewGuestOrderCommand(long Id) : IRequest<bool>;
+public sealed record StorefrontProductsQuery(PageQuery Page) : IRequest<OperationResult<PageResult<StorefrontProduct>>>;
+public sealed record CreateGuestOrderCommand(CreateGuestOrderRequest Request) : IRequest<OperationResult<GuestOrderReceipt>>;
+public sealed record GuestOrdersQuery(PageQuery Page) : IRequest<OperationResult<PageResult<GuestOrderRecord>>>;
+public sealed record PendingGuestOrderCountQuery : IRequest<OperationResult<int>>;
+public sealed record ReviewGuestOrderCommand(long Id) : IRequest<OperationResult<bool>>;
 
 public sealed class StorefrontProductsQueryValidator : AbstractValidator<StorefrontProductsQuery>
 {
@@ -82,9 +83,10 @@ public sealed class CreateGuestOrderValidator : AbstractValidator<CreateGuestOrd
 }
 
 public sealed class StorefrontProductsQueryHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<StorefrontProductsQuery, PageResult<StorefrontProduct>>
+    : IRequestHandler<StorefrontProductsQuery, OperationResult<PageResult<StorefrontProduct>>>
 {
-    public async Task<PageResult<StorefrontProduct>> Handle(StorefrontProductsQuery query, CancellationToken cancellationToken)
+    public async Task<OperationResult<PageResult<StorefrontProduct>>> Handle(
+        StorefrontProductsQuery query, CancellationToken cancellationToken)
     {
         var page = query.Page.Page;
         var pageSize = query.Page.PageSize;
@@ -140,14 +142,16 @@ public sealed class StorefrontProductsQueryHandler(IUnitOfWork unitOfWork)
                 imageProductIds.Contains(product.Id) ? $"/storefront/products/{product.Id}/image" : null);
         }).ToArray();
 
-        return new PageResult<StorefrontProduct>(items, totalCount, page, pageSize);
+        return OperationResult<PageResult<StorefrontProduct>>.Success(
+            new PageResult<StorefrontProduct>(items, totalCount, page, pageSize));
     }
 }
 
 public sealed class CreateGuestOrderHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<CreateGuestOrderCommand, GuestOrderReceipt>
+    : IRequestHandler<CreateGuestOrderCommand, OperationResult<GuestOrderReceipt>>
 {
-    public Task<GuestOrderReceipt> Handle(CreateGuestOrderCommand command, CancellationToken cancellationToken)
+    public Task<OperationResult<GuestOrderReceipt>> Handle(
+        CreateGuestOrderCommand command, CancellationToken cancellationToken)
     {
         var request = command.Request;
         return unitOfWork.ExecuteInTransactionAsync(async token =>
@@ -157,7 +161,8 @@ public sealed class CreateGuestOrderHandler(IUnitOfWork unitOfWork)
                 .Where(product => productIds.Contains(product.Id) && product.IsActive)
                 .ToDictionaryAsync(product => product.Id, token);
             if (products.Count != productIds.Length)
-                throw new ValidationException("One or more selected products are unavailable. Refresh the catalog and try again.");
+                return OperationResult<GuestOrderReceipt>.ValidationFailure(
+                    "One or more selected products are unavailable. Refresh the catalog and try again.");
 
             var balances = await unitOfWork.Repository<StockBalance>().Query()
                 .Where(balance => productIds.Contains(balance.ProductId))
@@ -169,7 +174,8 @@ public sealed class CreateGuestOrderHandler(IUnitOfWork unitOfWork)
                 var product = products[line.ProductId];
                 var available = balancesByProduct.TryGetValue(product.Id, out var quantity) ? quantity : product.OpeningStock;
                 if (line.Quantity > available)
-                    throw new ValidationException($"Only {available:0.####} of {product.ProductName} are currently available.");
+                    return OperationResult<GuestOrderReceipt>.ValidationFailure(
+                        $"Only {available:0.####} of {product.ProductName} are currently available.");
             }
 
             var orderLines = request.Lines.Select((line, index) =>
@@ -195,7 +201,8 @@ public sealed class CreateGuestOrderHandler(IUnitOfWork unitOfWork)
             const decimal maximumAmount = 999999999999999.9999m;
             if (orderSubtotal > maximumAmount || taxAmount > maximumAmount || orderSubtotal + taxAmount > maximumAmount ||
                 orderLines.Any(line => line.LineTotal > maximumAmount))
-                throw new ValidationException("The requested order total exceeds the supported amount.");
+                return OperationResult<GuestOrderReceipt>.ValidationFailure(
+                    "The requested order total exceeds the supported amount.");
             var order = new GuestOrder
             {
                 OrderNumber = $"WEB-{DateTimeOffset.UtcNow:yyMMddHHmmss}-{Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)[..8].ToUpperInvariant()}",
@@ -213,15 +220,17 @@ public sealed class CreateGuestOrderHandler(IUnitOfWork unitOfWork)
                 line.GuestOrderId = order.Id;
             await unitOfWork.Repository<GuestOrderLine>().AddRangeAsync(orderLines, token);
             await unitOfWork.SaveChangesAsync(token);
-            return new GuestOrderReceipt(order.Id, order.OrderNumber, order.TotalAmount);
+            return OperationResult<GuestOrderReceipt>.Success(
+                new GuestOrderReceipt(order.Id, order.OrderNumber, order.TotalAmount));
         }, cancellationToken);
     }
 }
 
 public sealed class GuestOrdersQueryHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<GuestOrdersQuery, PageResult<GuestOrderRecord>>
+    : IRequestHandler<GuestOrdersQuery, OperationResult<PageResult<GuestOrderRecord>>>
 {
-    public async Task<PageResult<GuestOrderRecord>> Handle(GuestOrdersQuery query, CancellationToken cancellationToken)
+    public async Task<OperationResult<PageResult<GuestOrderRecord>>> Handle(
+        GuestOrdersQuery query, CancellationToken cancellationToken)
     {
         var page = Math.Clamp(query.Page.Page, 1, 1000000);
         var pageSize = Math.Clamp(query.Page.PageSize, 1, 100);
@@ -250,32 +259,33 @@ public sealed class GuestOrdersQueryHandler(IUnitOfWork unitOfWork)
                 ? orderLines.Select(line => new GuestOrderLineRecord(line.ProductId, line.ProductNameSnapshot, line.Quantity, line.SellingPrice, line.LineTotal)).ToArray()
                 : []))
             .ToArray();
-        return new PageResult<GuestOrderRecord>(items, totalCount, page, pageSize);
+        return OperationResult<PageResult<GuestOrderRecord>>.Success(
+            new PageResult<GuestOrderRecord>(items, totalCount, page, pageSize));
     }
 }
 
 public sealed class PendingGuestOrderCountHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<PendingGuestOrderCountQuery, int>
+    : IRequestHandler<PendingGuestOrderCountQuery, OperationResult<int>>
 {
-    public Task<int> Handle(PendingGuestOrderCountQuery query, CancellationToken cancellationToken) =>
-        unitOfWork.Repository<GuestOrder>().Query()
-            .CountAsync(order => order.Status == "Pending", cancellationToken);
+    public async Task<OperationResult<int>> Handle(PendingGuestOrderCountQuery query, CancellationToken cancellationToken) =>
+        OperationResult<int>.Success(await unitOfWork.Repository<GuestOrder>().Query()
+            .CountAsync(order => order.Status == "Pending", cancellationToken));
 }
 
 public sealed class ReviewGuestOrderHandler(IUnitOfWork unitOfWork)
-    : IRequestHandler<ReviewGuestOrderCommand, bool>
+    : IRequestHandler<ReviewGuestOrderCommand, OperationResult<bool>>
 {
-    public async Task<bool> Handle(ReviewGuestOrderCommand command, CancellationToken cancellationToken)
+    public async Task<OperationResult<bool>> Handle(ReviewGuestOrderCommand command, CancellationToken cancellationToken)
     {
         var order = await unitOfWork.Repository<GuestOrder>().Query(asNoTracking: false)
             .FirstOrDefaultAsync(item => item.Id == command.Id, cancellationToken);
         if (order is null)
-            return false;
+            return OperationResult<bool>.Success(false);
         if (order.Status == "Pending")
         {
             order.Status = "Reviewed";
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
-        return true;
+        return OperationResult<bool>.Success(true);
     }
 }
