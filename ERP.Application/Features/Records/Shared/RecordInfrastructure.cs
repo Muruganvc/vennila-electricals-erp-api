@@ -102,14 +102,17 @@ internal static class RecordBuilder
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> ProtectedFields = new(StringComparer.OrdinalIgnoreCase)
     {
-        "id", "createdAt", "updatedAt", "version", "createdBy", "modifiedBy", "passwordHash", "tokenHash", "lastLoginAt", "isSingleton", "isSystem", "roleIds", "permissionIds", "productImage"
+        "id", "createdAt", "updatedAt", "version", "createdBy", "modifiedBy", "passwordHash", "tokenHash", "lastLoginAt", "isSingleton", "isSystem", "roleIds", "permissionIds", "productImage", "employeeCode"
     };
 
     public static void Apply<TEntity>(TEntity entity, JsonElement body, bool updating) where TEntity : Entity
     {
         foreach (var value in body.EnumerateObject())
         {
-            if (ProtectedFields.Contains(value.Name) || updating && entity is Product && value.Name.Equals("openingStock", StringComparison.OrdinalIgnoreCase)) continue;
+            if (ProtectedFields.Contains(value.Name) ||
+                entity is Supplier && value.Name.Equals("code", StringComparison.OrdinalIgnoreCase) ||
+                updating && entity is Product && value.Name.Equals("openingStock", StringComparison.OrdinalIgnoreCase))
+                continue;
             var property = ResolveWriteProperty(typeof(TEntity), value.Name);
             if (property is null || !property.CanWrite || property.SetMethod?.IsPublic != true) continue;
             try

@@ -45,6 +45,8 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 throw new ValidationException("The selected category is not assigned to this brand or company.");
             if (entity is Employee employee)
             {
+                if (request.Id is null)
+                    employee.EmployeeCode = $"PENDING-{Guid.NewGuid():N}";
                 if (await unitOfWork.Repository<Employee>().Query()
                         .AnyAsync(item => item.Id != employee.Id && item.EmployeeCode == employee.EmployeeCode, token))
                     throw new ValidationException("Employee code must be unique.");
@@ -52,6 +54,8 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                         .AnyAsync(item => item.Id != employee.Id && item.UserId == userId, token))
                     throw new ValidationException("A login account can be linked to only one employee.");
             }
+            if (entity is Supplier supplier && request.Id is null)
+                supplier.Code = $"PENDING-{Guid.NewGuid():N}";
             if (entity is LeaveType leaveType &&
                 await unitOfWork.Repository<LeaveType>().Query()
                     .AnyAsync(item => item.Id != leaveType.Id && item.Code == leaveType.Code, token))
@@ -75,6 +79,22 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 repository.Update(entity);
 
             await unitOfWork.SaveChangesAsync(token);
+            if (request.Id is null && entity is Employee createdEmployee)
+            {
+                createdEmployee.EmployeeCode = $"EMP-{createdEmployee.Id.ToString(CultureInfo.InvariantCulture)}";
+                if (await unitOfWork.Repository<Employee>().Query()
+                        .AnyAsync(item => item.Id != createdEmployee.Id && item.EmployeeCode == createdEmployee.EmployeeCode, token))
+                    throw new ValidationException("The generated employee code already exists.");
+                await unitOfWork.SaveChangesAsync(token);
+            }
+            if (request.Id is null && entity is Supplier createdSupplier)
+            {
+                createdSupplier.Code = $"SUP-{createdSupplier.Id.ToString("D2", CultureInfo.InvariantCulture)}";
+                if (await unitOfWork.Repository<Supplier>().Query()
+                        .AnyAsync(item => item.Id != createdSupplier.Id && item.Code == createdSupplier.Code, token))
+                    throw new ValidationException("The generated supplier code already exists.");
+                await unitOfWork.SaveChangesAsync(token);
+            }
             await RecordRelationships.ApplyAsync(unitOfWork, entity, request.Body, token);
             if (request.Id is null && entity is Product product && product.OpeningStock > 0)
                 await AddOpeningStockAsync(product, token);
@@ -146,9 +166,9 @@ public sealed class SaveRecordValidator<TEntity> : AbstractValidator<SaveRecordC
         [typeof(Subcategory)] = ["categoryId", "name"],
         [typeof(Brand)] = ["name"],
         [typeof(ERP.Domain.Entities.Unit)] = ["name", "abbreviation"],
-        [typeof(Supplier)] = ["code", "name"],
+        [typeof(Supplier)] = ["name"],
         [typeof(Customer)] = ["code", "name"],
-        [typeof(Employee)] = ["employeeCode", "name"],
+        [typeof(Employee)] = ["name"],
         [typeof(LeaveType)] = ["code", "name"],
         [typeof(TaxRate)] = ["name", "hsnCode", "percentage", "effectiveFrom"],
         [typeof(Product)] = ["productCode", "productName", "categoryId", "unitId", "gstPercentage", "mrp", "purchasePrice", "sellingPrice"],

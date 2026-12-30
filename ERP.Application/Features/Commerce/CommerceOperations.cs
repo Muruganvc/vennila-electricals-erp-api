@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using ERP.Application.Abstractions.Persistence;
 using ERP.Application.Features.Records;
@@ -81,7 +82,7 @@ public sealed class CreatePurchaseInvoiceValidator : AbstractValidator<CreatePur
     {
         RuleFor(command => command.Request.SupplierId).NotEmpty();
         RuleFor(command => command.Request.InvoiceDate).NotEmpty();
-        RuleFor(command => command.Request.SupplierInvoiceNumber).NotEmpty().MaximumLength(80);
+        RuleFor(command => command.Request.SupplierInvoiceNumber).MaximumLength(80);
         RuleFor(command => command.Request.Lines).NotEmpty();
         RuleForEach(command => command.Request.Lines).ChildRules(line =>
         {
@@ -468,10 +469,6 @@ public sealed class CreatePurchaseInvoiceHandler(IUnitOfWork unitOfWork) : IRequ
         var request = command.Request;
         var supplier = await unitOfWork.Repository<Supplier>().FindAsync(cancellationToken, request.SupplierId)
             ?? throw new ValidationException("The selected supplier does not exist.");
-        var duplicate = await unitOfWork.Repository<PurchaseInvoice>().Query().AnyAsync(
-            item => item.SupplierId == supplier.Id && item.SupplierInvoiceNumber == request.SupplierInvoiceNumber, cancellationToken);
-        if (duplicate)
-            throw new ValidationException("This supplier invoice number has already been recorded.");
         var products = await CreateSalesInvoiceHandler.LoadProducts(unitOfWork, request.Lines.Select(line => line.ProductId), cancellationToken);
         var location = await CreateSalesInvoiceHandler.PrimaryLocation(unitOfWork, cancellationToken);
         var totals = CreateSalesInvoiceHandler.Calculate(request.Lines.Select(line => (line.Quantity, line.PurchaseRate, line.DiscountPercentage, line.GstPercentage)));
@@ -482,11 +479,17 @@ public sealed class CreatePurchaseInvoiceHandler(IUnitOfWork unitOfWork) : IRequ
             var invoice = new PurchaseInvoice
             {
                 InvoiceNumber = await CreateSalesInvoiceHandler.NextNumber(unitOfWork, "Purchase", "PUR", token),
-                SupplierId = supplier.Id, SupplierInvoiceNumber = request.SupplierInvoiceNumber.Trim(),
+                SupplierId = supplier.Id, SupplierInvoiceNumber = $"PENDING-{Guid.NewGuid():N}",
                 InvoiceDate = request.InvoiceDate, Status = "Posted", Subtotal = totals.Subtotal,
                 DiscountAmount = totals.Discount, TaxAmount = totals.Tax, TotalAmount = totals.Total, Notes = request.Notes
             };
             await unitOfWork.Repository<PurchaseInvoice>().AddAsync(invoice, token);
+            await unitOfWork.SaveChangesAsync(token);
+            invoice.SupplierInvoiceNumber = $"SUPINV-{invoice.Id.ToString("D2", CultureInfo.InvariantCulture)}";
+            if (await unitOfWork.Repository<PurchaseInvoice>().Query().AnyAsync(
+                    item => item.Id != invoice.Id && item.SupplierId == supplier.Id &&
+                            item.SupplierInvoiceNumber == invoice.SupplierInvoiceNumber, token))
+                throw new ValidationException("The generated supplier invoice number already exists.");
             await unitOfWork.SaveChangesAsync(token);
             var lines = request.Lines.Select((line, index) =>
             {
@@ -510,6 +513,7 @@ public sealed class CreatePurchaseInvoiceHandler(IUnitOfWork unitOfWork) : IRequ
             return new Dictionary<string, object?>
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["supplierInvoiceNumber"] = invoice.SupplierInvoiceNumber,
                 ["supplierName"] = supplier.Name, ["invoiceDate"] = invoice.InvoiceDate,
                 ["subtotal"] = totals.Subtotal, ["taxAmount"] = totals.Tax, ["totalAmount"] = totals.Total,
                 ["paidAmount"] = request.PaidAmount, ["balanceAmount"] = totals.Total - request.PaidAmount,
@@ -807,6 +811,7 @@ public sealed class InvoiceListHandler(IUnitOfWork unitOfWork) : IRequestHandler
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["supplierInvoiceNumber"] = invoice.SupplierInvoiceNumber,
                 ["supplierName"] = suppliers.GetValueOrDefault(invoice.SupplierId, string.Empty),
                 ["invoiceDate"] = invoice.InvoiceDate, ["subtotal"] = invoice.Subtotal,
                 ["taxAmount"] = invoice.TaxAmount, ["totalAmount"] = invoice.TotalAmount,
@@ -873,6 +878,7 @@ public sealed class InvoiceListHandler(IUnitOfWork unitOfWork) : IRequestHandler
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["supplierInvoiceNumber"] = invoice.SupplierInvoiceNumber,
                 ["supplierName"] = suppliers.GetValueOrDefault(invoice.SupplierId, string.Empty),
                 ["invoiceDate"] = invoice.InvoiceDate, ["subtotal"] = invoice.Subtotal,
                 ["taxAmount"] = invoice.TaxAmount, ["totalAmount"] = invoice.TotalAmount,
@@ -911,23 +917,47 @@ public sealed class InvoiceDetailHandler(IUnitOfWork unitOfWork) : IRequestHandl
         var purchase = await unitOfWork.Repository<PurchaseInvoice>().FindAsync(cancellationToken, request.Id);
         if (purchase is null) return null;
         var purchaseLines = await unitOfWork.Repository<PurchaseInvoiceLine>().Query().Where(item => item.PurchaseInvoiceId == purchase.Id).OrderBy(item => item.LineNumber).ToListAsync(cancellationToken);
+        var purchaseProductIds = purchaseLines.Select(line => line.ProductId).Distinct().ToArray();
+        var purchaseProducts = purchaseProductIds.Length == 0
+            ? new Dictionary<long, Product>()
+            : await unitOfWork.Repository<Product>().Query()
+                .Where(item => purchaseProductIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, cancellationToken);
+        var purchaseBrands = await CreateSalesInvoiceHandler.LoadBrands(
+            unitOfWork, purchaseProducts.Values.Select(product => product.BrandId), cancellationToken);
         var supplier = await unitOfWork.Repository<Supplier>().FindAsync(cancellationToken, purchase.SupplierId);
+        var company = await unitOfWork.Repository<CompanyProfile>().Query()
+            .FirstOrDefaultAsync(item => item.IsSingleton, cancellationToken);
         var paidAmount = await unitOfWork.Repository<SupplierPaymentAllocation>().Query().Where(item => item.PurchaseInvoiceId == purchase.Id).SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         var returnedAmount = await unitOfWork.Repository<PurchaseReturn>().Query().Where(item => item.PurchaseInvoiceId == purchase.Id).SumAsync(item => (decimal?)item.TotalAmount, cancellationToken) ?? 0m;
         return new Dictionary<string, object?>
         {
             ["id"] = purchase.Id, ["invoiceNumber"] = purchase.InvoiceNumber,
+            ["supplierInvoiceNumber"] = purchase.SupplierInvoiceNumber,
             ["supplierName"] = supplier?.Name, ["partyName"] = supplier?.Name,
+            ["supplierCode"] = supplier?.Code, ["supplierPhone"] = supplier?.Phone,
+            ["supplierEmail"] = supplier?.Email, ["supplierGstin"] = supplier?.Gstin,
+            ["supplierAddress"] = supplier?.Address,
+            ["companyName"] = company?.BusinessName, ["companyLegalName"] = company?.LegalName,
+            ["companyPhone"] = company?.Phone, ["companyEmail"] = company?.Email,
+            ["companyGstin"] = company?.Gstin, ["companyAddress"] = company?.Address,
             ["invoiceDate"] = purchase.InvoiceDate, ["subtotal"] = purchase.Subtotal,
             ["discountTotal"] = purchase.DiscountAmount, ["taxAmount"] = purchase.TaxAmount,
             ["totalAmount"] = purchase.TotalAmount, ["paidAmount"] = paidAmount,
             ["balanceAmount"] = purchase.TotalAmount - paidAmount - returnedAmount,
             ["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paidAmount + returnedAmount, purchase.TotalAmount),
-            ["lines"] = purchaseLines.Select(line => new Dictionary<string, object?>
+            ["lines"] = purchaseLines.Select(line =>
             {
-                ["productName"] = line.ProductNameSnapshot, ["quantity"] = line.Quantity,
-                ["rate"] = line.PurchaseRate, ["discountPercentage"] = line.DiscountPercentage,
-                ["gstPercentage"] = line.GstPercentage
+                var product = purchaseProducts.GetValueOrDefault(line.ProductId);
+                var brand = product?.BrandId is { } brandId ? purchaseBrands.GetValueOrDefault(brandId) : null;
+                return new Dictionary<string, object?>
+                {
+                    ["productId"] = line.ProductId, ["productName"] = line.ProductNameSnapshot,
+                    ["brandId"] = product?.BrandId, ["brandName"] = brand?.Name,
+                    ["companyName"] = brand?.CompanyName, ["quantity"] = line.Quantity,
+                    ["rate"] = line.PurchaseRate, ["discountPercentage"] = line.DiscountPercentage,
+                    ["gstPercentage"] = line.GstPercentage
+                };
             }).ToArray()
         };
     }

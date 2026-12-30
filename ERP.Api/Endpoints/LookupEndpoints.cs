@@ -315,5 +315,7 @@ public static class LookupEndpoints
     private sealed record BrandIdentity(string Name, string? CompanyName);
 
     private static bool HasAnyPermission(ClaimsPrincipal principal, params string[] permissions) =>
-        permissions.Length == 0 || permissions.Any(permission => principal.HasClaim("permission", permission));
+        principal.IsInRole("Super Admin") ||
+        permissions.Length == 0 ||
+        permissions.Any(permission => principal.HasClaim("permission", permission));
 }
