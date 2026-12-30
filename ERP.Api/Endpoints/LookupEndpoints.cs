@@ -183,7 +183,8 @@ public static class LookupEndpoints
             .Select(item => new
             {
                 item.Id, item.ProductName, item.BrandId, item.ProductCode,
-                item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage
+                item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage,
+                item.OpeningStock
             })
             .ToListAsync(cancellationToken);
         var brandIds = products.Where(item => item.BrandId.HasValue).Select(item => item.BrandId!.Value).Distinct().ToArray();
@@ -192,6 +193,14 @@ public static class LookupEndpoints
             : await unitOfWork.Repository<Brand>().Query()
                 .Where(item => brandIds.Contains(item.Id))
                 .ToDictionaryAsync(item => item.Id, item => new BrandIdentity(item.Name, item.CompanyName), cancellationToken);
+        var productIds = products.Select(item => item.Id).ToArray();
+        var stockByProduct = productIds.Length == 0
+            ? new Dictionary<long, decimal>()
+            : await unitOfWork.Repository<StockBalance>().Query()
+                .Where(item => productIds.Contains(item.ProductId))
+                .GroupBy(item => item.ProductId)
+                .Select(group => new { ProductId = group.Key, Quantity = group.Sum(item => item.Quantity) })
+                .ToDictionaryAsync(item => item.ProductId, item => item.Quantity, cancellationToken);
 
         return products.Select(product =>
         {
@@ -207,7 +216,8 @@ public static class LookupEndpoints
                 product.Barcode,
                 product.PurchasePrice,
                 product.SellingPrice,
-                product.GstPercentage
+                product.GstPercentage,
+                currentStock = stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock)
             };
         }).ToArray();
     }
