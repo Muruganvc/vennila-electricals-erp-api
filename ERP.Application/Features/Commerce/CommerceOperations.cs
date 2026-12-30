@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using ERP.Application.Abstractions.Persistence;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
@@ -691,6 +692,11 @@ public sealed class InvoiceListHandler(IUnitOfWork unitOfWork) : IRequestHandler
 {
     public async Task<PageResult<Dictionary<string, object?>>> Handle(InvoiceListQuery request, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(request.Page.Search) && string.IsNullOrWhiteSpace(request.Page.SortBy))
+            return request.Sales
+                ? await SalesPage(unitOfWork, request.Page, cancellationToken)
+                : await PurchasePage(unitOfWork, request.Page, cancellationToken);
+
         var records = request.Sales
             ? await SalesRecords(unitOfWork, cancellationToken)
             : await PurchaseRecords(unitOfWork, cancellationToken);
@@ -706,16 +712,132 @@ public sealed class InvoiceListHandler(IUnitOfWork unitOfWork) : IRequestHandler
         return new PageResult<Dictionary<string, object?>>(records.Skip((page - 1) * size).Take(size).ToArray(), count, page, size);
     }
 
+    private static async Task<PageResult<Dictionary<string, object?>>> SalesPage(
+        IUnitOfWork uow,
+        PageQuery page,
+        CancellationToken token)
+    {
+        var invoicesQuery = uow.Repository<SalesInvoice>().Query();
+        var totalCount = await invoicesQuery.CountAsync(token);
+        var pageNumber = Math.Max(1, page.Page);
+        var pageSize = Math.Clamp(page.PageSize, 1, 200);
+        var invoices = await invoicesQuery
+            .OrderByDescending(item => item.InvoiceDate)
+            .ThenByDescending(item => item.Id)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(token);
+        var invoiceIds = invoices.Select(item => item.Id).ToArray();
+        var customerIds = invoices.Where(item => item.CustomerId.HasValue)
+            .Select(item => item.CustomerId!.Value).Distinct().ToArray();
+        var customers = customerIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Customer>().Query().Where(item => customerIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var paidByInvoice = invoiceIds.Length == 0
+            ? new Dictionary<long, decimal>()
+            : await uow.Repository<CustomerPaymentAllocation>().Query()
+                .Where(item => invoiceIds.Contains(item.SalesInvoiceId))
+                .GroupBy(item => item.SalesInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
+                .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var returnedByInvoice = invoiceIds.Length == 0
+            ? new Dictionary<long, decimal>()
+            : await uow.Repository<SalesReturn>().Query()
+                .Where(item => invoiceIds.Contains(item.SalesInvoiceId))
+                .GroupBy(item => item.SalesInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.TotalAmount) })
+                .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var items = invoices.Select(invoice =>
+        {
+            var paid = paidByInvoice.GetValueOrDefault(invoice.Id);
+            var returned = returnedByInvoice.GetValueOrDefault(invoice.Id);
+            return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["customerName"] = invoice.CustomerId is { } customerId ? customers.GetValueOrDefault(customerId, "Walk-in") : "Walk-in",
+                ["invoiceDate"] = invoice.InvoiceDate, ["subtotal"] = invoice.Subtotal,
+                ["taxAmount"] = invoice.TaxAmount, ["totalAmount"] = invoice.TotalAmount,
+                ["paidAmount"] = paid, ["balanceAmount"] = invoice.TotalAmount - paid - returned,
+                ["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paid + returned, invoice.TotalAmount)
+            };
+        }).ToArray();
+        return new PageResult<Dictionary<string, object?>>(items, totalCount, pageNumber, pageSize);
+    }
+
+    private static async Task<PageResult<Dictionary<string, object?>>> PurchasePage(
+        IUnitOfWork uow,
+        PageQuery page,
+        CancellationToken token)
+    {
+        var invoicesQuery = uow.Repository<PurchaseInvoice>().Query();
+        var totalCount = await invoicesQuery.CountAsync(token);
+        var pageNumber = Math.Max(1, page.Page);
+        var pageSize = Math.Clamp(page.PageSize, 1, 200);
+        var invoices = await invoicesQuery
+            .OrderByDescending(item => item.InvoiceDate)
+            .ThenByDescending(item => item.Id)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(token);
+        var invoiceIds = invoices.Select(item => item.Id).ToArray();
+        var supplierIds = invoices.Select(item => item.SupplierId).Distinct().ToArray();
+        var suppliers = supplierIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Supplier>().Query().Where(item => supplierIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var paidByInvoice = invoiceIds.Length == 0
+            ? new Dictionary<long, decimal>()
+            : await uow.Repository<SupplierPaymentAllocation>().Query()
+                .Where(item => invoiceIds.Contains(item.PurchaseInvoiceId))
+                .GroupBy(item => item.PurchaseInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
+                .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var returnedByInvoice = invoiceIds.Length == 0
+            ? new Dictionary<long, decimal>()
+            : await uow.Repository<PurchaseReturn>().Query()
+                .Where(item => invoiceIds.Contains(item.PurchaseInvoiceId))
+                .GroupBy(item => item.PurchaseInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.TotalAmount) })
+                .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var items = invoices.Select(invoice =>
+        {
+            var paid = paidByInvoice.GetValueOrDefault(invoice.Id);
+            var returned = returnedByInvoice.GetValueOrDefault(invoice.Id);
+            return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
+                ["supplierName"] = suppliers.GetValueOrDefault(invoice.SupplierId, string.Empty),
+                ["invoiceDate"] = invoice.InvoiceDate, ["subtotal"] = invoice.Subtotal,
+                ["taxAmount"] = invoice.TaxAmount, ["totalAmount"] = invoice.TotalAmount,
+                ["paidAmount"] = paid, ["balanceAmount"] = invoice.TotalAmount - paid - returned,
+                ["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paid + returned, invoice.TotalAmount)
+            };
+        }).ToArray();
+        return new PageResult<Dictionary<string, object?>>(items, totalCount, pageNumber, pageSize);
+    }
+
     internal static async Task<List<Dictionary<string, object?>>> SalesRecords(IUnitOfWork uow, CancellationToken token)
     {
         var invoices = await uow.Repository<SalesInvoice>().Query().OrderByDescending(item => item.InvoiceDate).ToListAsync(token);
-        var customers = await uow.Repository<Customer>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        var allocations = await uow.Repository<CustomerPaymentAllocation>().Query().ToListAsync(token);
-        var returns = await uow.Repository<SalesReturn>().Query().ToListAsync(token);
+        var customerIds = invoices.Where(item => item.CustomerId.HasValue)
+            .Select(item => item.CustomerId!.Value).Distinct().ToArray();
+        var customers = customerIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Customer>().Query().Where(item => customerIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var paidByInvoice = await uow.Repository<CustomerPaymentAllocation>().Query()
+            .GroupBy(item => item.SalesInvoiceId)
+            .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var returnedByInvoice = await uow.Repository<SalesReturn>().Query()
+            .GroupBy(item => item.SalesInvoiceId)
+            .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.TotalAmount) })
+            .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
         return invoices.Select(invoice =>
         {
-            var paid = allocations.Where(item => item.SalesInvoiceId == invoice.Id).Sum(item => item.Amount);
-            var returned = returns.Where(item => item.SalesInvoiceId == invoice.Id).Sum(item => item.TotalAmount);
+            var paid = paidByInvoice.GetValueOrDefault(invoice.Id);
+            var returned = returnedByInvoice.GetValueOrDefault(invoice.Id);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
@@ -731,13 +853,23 @@ public sealed class InvoiceListHandler(IUnitOfWork unitOfWork) : IRequestHandler
     internal static async Task<List<Dictionary<string, object?>>> PurchaseRecords(IUnitOfWork uow, CancellationToken token)
     {
         var invoices = await uow.Repository<PurchaseInvoice>().Query().OrderByDescending(item => item.InvoiceDate).ToListAsync(token);
-        var suppliers = await uow.Repository<Supplier>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        var allocations = await uow.Repository<SupplierPaymentAllocation>().Query().ToListAsync(token);
-        var returns = await uow.Repository<PurchaseReturn>().Query().ToListAsync(token);
+        var supplierIds = invoices.Select(item => item.SupplierId).Distinct().ToArray();
+        var suppliers = supplierIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Supplier>().Query().Where(item => supplierIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var paidByInvoice = await uow.Repository<SupplierPaymentAllocation>().Query()
+            .GroupBy(item => item.PurchaseInvoiceId)
+            .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var returnedByInvoice = await uow.Repository<PurchaseReturn>().Query()
+            .GroupBy(item => item.PurchaseInvoiceId)
+            .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.TotalAmount) })
+            .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
         return invoices.Select(invoice =>
         {
-            var paid = allocations.Where(item => item.PurchaseInvoiceId == invoice.Id).Sum(item => item.Amount);
-            var returned = returns.Where(item => item.PurchaseInvoiceId == invoice.Id).Sum(item => item.TotalAmount);
+            var paid = paidByInvoice.GetValueOrDefault(invoice.Id);
+            var returned = returnedByInvoice.GetValueOrDefault(invoice.Id);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
@@ -805,6 +937,16 @@ public sealed class DocumentListHandler(IUnitOfWork unitOfWork) : IRequestHandle
 {
     public async Task<PageResult<Dictionary<string, object?>>> Handle(DocumentListQuery request, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(request.Page.Search))
+            return request.Kind.ToLowerInvariant() switch
+            {
+                "sales-returns" => await SalesReturnsPage(unitOfWork, request.Page, cancellationToken),
+                "purchase-returns" => await PurchaseReturnsPage(unitOfWork, request.Page, cancellationToken),
+                "customer-payments" => await CustomerPaymentsPage(unitOfWork, request.Page, cancellationToken),
+                "supplier-payments" => await SupplierPaymentsPage(unitOfWork, request.Page, cancellationToken),
+                _ => new PageResult<Dictionary<string, object?>>([], 0, Math.Max(1, request.Page.Page), Math.Clamp(request.Page.PageSize, 1, 200))
+            };
+
         var records = request.Kind.ToLowerInvariant() switch
         {
             "sales-returns" => await SalesReturns(unitOfWork, cancellationToken),
@@ -819,6 +961,158 @@ public sealed class DocumentListHandler(IUnitOfWork unitOfWork) : IRequestHandle
         var page = Math.Max(1, request.Page.Page);
         var size = Math.Clamp(request.Page.PageSize, 1, 200);
         return new PageResult<Dictionary<string, object?>>(records.Skip((page - 1) * size).Take(size).ToArray(), total, page, size);
+    }
+
+    private static async Task<PageResult<Dictionary<string, object?>>> SalesReturnsPage(
+        IUnitOfWork uow,
+        PageQuery page,
+        CancellationToken token)
+    {
+        var query = uow.Repository<SalesReturn>().Query();
+        return await PageDocuments(query, page, token, async (items, cancellationToken) =>
+        {
+            var invoiceIds = items.Select(item => item.SalesInvoiceId).Distinct().ToArray();
+            var invoices = invoiceIds.Length == 0
+                ? new Dictionary<long, string>()
+                : await uow.Repository<SalesInvoice>().Query().Where(item => invoiceIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.InvoiceNumber, cancellationToken);
+            return items.Select(item => new Dictionary<string, object?>
+            {
+                ["id"] = item.Id, ["returnNumber"] = item.ReturnNumber, ["salesId"] = item.SalesInvoiceId,
+                ["invoiceNumber"] = invoices.GetValueOrDefault(item.SalesInvoiceId),
+                ["returnDate"] = item.ReturnDate, ["totalAmount"] = item.TotalAmount, ["reason"] = item.Reason
+            }).ToArray();
+        }, item => item.ReturnDate);
+    }
+
+    private static async Task<PageResult<Dictionary<string, object?>>> PurchaseReturnsPage(
+        IUnitOfWork uow,
+        PageQuery page,
+        CancellationToken token)
+    {
+        var query = uow.Repository<PurchaseReturn>().Query();
+        return await PageDocuments(query, page, token, async (items, cancellationToken) =>
+        {
+            var invoiceIds = items.Select(item => item.PurchaseInvoiceId).Distinct().ToArray();
+            var invoices = invoiceIds.Length == 0
+                ? new Dictionary<long, string>()
+                : await uow.Repository<PurchaseInvoice>().Query().Where(item => invoiceIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.InvoiceNumber, cancellationToken);
+            return items.Select(item => new Dictionary<string, object?>
+            {
+                ["id"] = item.Id, ["returnNumber"] = item.ReturnNumber, ["purchaseId"] = item.PurchaseInvoiceId,
+                ["invoiceNumber"] = invoices.GetValueOrDefault(item.PurchaseInvoiceId),
+                ["returnDate"] = item.ReturnDate, ["totalAmount"] = item.TotalAmount, ["reason"] = item.Reason
+            }).ToArray();
+        }, item => item.ReturnDate);
+    }
+
+    private static async Task<PageResult<Dictionary<string, object?>>> CustomerPaymentsPage(
+        IUnitOfWork uow,
+        PageQuery page,
+        CancellationToken token)
+    {
+        var query = uow.Repository<CustomerPayment>().Query();
+        return await PageDocuments(query, page, token, async (items, cancellationToken) =>
+        {
+            var customerIds = items.Select(item => item.CustomerId).Distinct().ToArray();
+            var customers = customerIds.Length == 0
+                ? new Dictionary<long, string>()
+                : await uow.Repository<Customer>().Query().Where(item => customerIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+            var paymentIds = items.Select(item => item.Id).ToArray();
+            var allocations = paymentIds.Length == 0
+                ? []
+                : await uow.Repository<CustomerPaymentAllocation>().Query()
+                    .Where(item => paymentIds.Contains(item.CustomerPaymentId))
+                    .ToListAsync(cancellationToken);
+            var invoiceIds = allocations.Select(item => item.SalesInvoiceId).Distinct().ToArray();
+            var invoices = invoiceIds.Length == 0
+                ? new Dictionary<long, string>()
+                : await uow.Repository<SalesInvoice>().Query().Where(item => invoiceIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.InvoiceNumber, cancellationToken);
+            var invoicesByPayment = allocations
+                .Where(item => invoices.ContainsKey(item.SalesInvoiceId))
+                .GroupBy(item => item.CustomerPaymentId)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.SalesInvoiceId).Distinct().ToArray());
+            var invoiceNumbersByPayment = allocations
+                .Where(item => invoices.ContainsKey(item.SalesInvoiceId))
+                .GroupBy(item => item.CustomerPaymentId)
+                .ToDictionary(group => group.Key, group => string.Join(", ", group.Select(item => invoices[item.SalesInvoiceId]).Distinct()));
+            return items.Select(item => new Dictionary<string, object?>
+            {
+                ["id"] = item.Id, ["paymentNumber"] = item.PaymentNumber,
+                ["customerName"] = customers.GetValueOrDefault(item.CustomerId),
+                ["salesId"] = invoicesByPayment.GetValueOrDefault(item.Id)?.FirstOrDefault(),
+                ["invoiceNumber"] = invoiceNumbersByPayment.GetValueOrDefault(item.Id),
+                ["amount"] = item.Amount, ["method"] = item.PaymentMethod,
+                ["paymentMethod"] = item.PaymentMethod, ["paidAt"] = item.PaidAt,
+                ["referenceNumber"] = item.ReferenceNumber
+            }).ToArray();
+        }, item => item.PaidAt);
+    }
+
+    private static async Task<PageResult<Dictionary<string, object?>>> SupplierPaymentsPage(
+        IUnitOfWork uow,
+        PageQuery page,
+        CancellationToken token)
+    {
+        var query = uow.Repository<SupplierPayment>().Query();
+        return await PageDocuments(query, page, token, async (items, cancellationToken) =>
+        {
+            var supplierIds = items.Select(item => item.SupplierId).Distinct().ToArray();
+            var suppliers = supplierIds.Length == 0
+                ? new Dictionary<long, string>()
+                : await uow.Repository<Supplier>().Query().Where(item => supplierIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+            var paymentIds = items.Select(item => item.Id).ToArray();
+            var allocations = paymentIds.Length == 0
+                ? []
+                : await uow.Repository<SupplierPaymentAllocation>().Query()
+                    .Where(item => paymentIds.Contains(item.SupplierPaymentId))
+                    .ToListAsync(cancellationToken);
+            var invoiceIds = allocations.Select(item => item.PurchaseInvoiceId).Distinct().ToArray();
+            var invoices = invoiceIds.Length == 0
+                ? new Dictionary<long, string>()
+                : await uow.Repository<PurchaseInvoice>().Query().Where(item => invoiceIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.InvoiceNumber, cancellationToken);
+            var invoicesByPayment = allocations
+                .Where(item => invoices.ContainsKey(item.PurchaseInvoiceId))
+                .GroupBy(item => item.SupplierPaymentId)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.PurchaseInvoiceId).Distinct().ToArray());
+            var invoiceNumbersByPayment = allocations
+                .Where(item => invoices.ContainsKey(item.PurchaseInvoiceId))
+                .GroupBy(item => item.SupplierPaymentId)
+                .ToDictionary(group => group.Key, group => string.Join(", ", group.Select(item => invoices[item.PurchaseInvoiceId]).Distinct()));
+            return items.Select(item => new Dictionary<string, object?>
+            {
+                ["id"] = item.Id, ["paymentNumber"] = item.PaymentNumber,
+                ["supplierName"] = suppliers.GetValueOrDefault(item.SupplierId),
+                ["purchaseId"] = invoicesByPayment.GetValueOrDefault(item.Id)?.FirstOrDefault(),
+                ["invoiceNumber"] = invoiceNumbersByPayment.GetValueOrDefault(item.Id),
+                ["amount"] = item.Amount, ["method"] = item.PaymentMethod,
+                ["paymentMethod"] = item.PaymentMethod, ["paidAt"] = item.PaidAt,
+                ["referenceNumber"] = item.ReferenceNumber
+            }).ToArray();
+        }, item => item.PaidAt);
+    }
+
+    private static async Task<PageResult<Dictionary<string, object?>>> PageDocuments<TEntity, TDate>(
+        IQueryable<TEntity> query,
+        PageQuery page,
+        CancellationToken token,
+        Func<IReadOnlyList<TEntity>, CancellationToken, Task<Dictionary<string, object?>[]>> project,
+        Expression<Func<TEntity, TDate>> dateSelector)
+        where TEntity : Entity
+    {
+        var total = await query.CountAsync(token);
+        var pageNumber = Math.Max(1, page.Page);
+        var pageSize = Math.Clamp(page.PageSize, 1, 200);
+        var sort = query.OrderByDescending(dateSelector);
+        var items = await project(
+            await sort.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToListAsync(token),
+            token);
+        return new PageResult<Dictionary<string, object?>>(items, total, pageNumber, pageSize);
     }
 
     private static async Task<List<Dictionary<string, object?>>> SalesReturns(IUnitOfWork uow, CancellationToken token)

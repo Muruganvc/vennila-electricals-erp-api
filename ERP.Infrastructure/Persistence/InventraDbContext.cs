@@ -199,11 +199,16 @@ public sealed class InventraDbContext(
         modelBuilder.Entity<StockBalance>().HasIndex(x => new { x.StockLocationId, x.ProductId });
         modelBuilder.Entity<StockMovement>().HasIndex(x => new { x.ProductId, x.OccurredAt });
         modelBuilder.Entity<StockMovement>().HasIndex(x => new { x.StockLocationId, x.OccurredAt });
+        modelBuilder.Entity<StockMovement>().HasIndex(x => new { x.OccurredAt, x.Id }).IsDescending(true, true);
         modelBuilder.Entity<StockMovement>().HasIndex(x => new { x.ReferenceType, x.ReferenceId }).HasFilter("reference_id IS NOT NULL");
         modelBuilder.Entity<StockTransfer>().HasIndex(x => new { x.TransferDate, x.Status });
         modelBuilder.Entity<PurchaseInvoice>().HasIndex(x => new { x.InvoiceDate, x.SupplierId });
         modelBuilder.Entity<SalesInvoice>().HasIndex(x => new { x.InvoiceDate, x.CustomerId });
         modelBuilder.Entity<SalesInvoiceLine>().HasIndex(x => new { x.ProductId, x.SalesInvoiceId });
+        modelBuilder.Entity<SalesReturn>().HasIndex(x => new { x.ReturnDate, x.Id }).IsDescending(true, true);
+        modelBuilder.Entity<PurchaseReturn>().HasIndex(x => new { x.ReturnDate, x.Id }).IsDescending(true, true);
+        modelBuilder.Entity<CustomerPayment>().HasIndex(x => new { x.PaidAt, x.Id }).IsDescending(true, true);
+        modelBuilder.Entity<SupplierPayment>().HasIndex(x => new { x.PaidAt, x.Id }).IsDescending(true, true);
         modelBuilder.Entity<GuestOrder>().HasIndex(x => x.OrderNumber).IsUnique();
         modelBuilder.Entity<GuestOrder>().HasIndex(x => new { x.Status, x.CreatedAt });
         modelBuilder.Entity<GuestOrderLine>().HasIndex(x => new { x.GuestOrderId, x.LineNumber }).IsUnique();

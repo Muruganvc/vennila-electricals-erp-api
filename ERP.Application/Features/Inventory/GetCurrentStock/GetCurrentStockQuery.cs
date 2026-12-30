@@ -8,38 +8,83 @@ namespace ERP.Application.Features.Inventory;
 
 public sealed record CurrentStockQuery(PageQuery Page, string? Alert, long? ProductId) : IRequest<PageResult<Dictionary<string, object?>>>;
 
+internal sealed record CurrentStockRow(
+    long Id,
+    string ProductCode,
+    string ProductName,
+    string CategoryName,
+    string UnitName,
+    decimal CurrentStock,
+    decimal MinimumStock,
+    decimal? MaximumStock,
+    decimal PurchasePrice);
+
 public sealed class CurrentStockHandler(IUnitOfWork unitOfWork)
     : IRequestHandler<CurrentStockQuery, PageResult<Dictionary<string, object?>>>
 {
     public async Task<PageResult<Dictionary<string, object?>>> Handle(CurrentStockQuery request, CancellationToken cancellationToken)
     {
-        var products = await unitOfWork.Repository<Product>().Query().Where(item => item.IsActive).ToListAsync(cancellationToken);
-        var categories = await unitOfWork.Repository<Category>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
-        var units = await unitOfWork.Repository<ERP.Domain.Entities.Unit>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
-        var balances = await unitOfWork.Repository<StockBalance>().Query().ToListAsync(cancellationToken);
-        var items = products.Select(product =>
+        var balancesByProduct = unitOfWork.Repository<StockBalance>().Query()
+            .GroupBy(balance => balance.ProductId)
+            .Select(group => new { ProductId = group.Key, Quantity = group.Sum(balance => balance.Quantity) });
+        var stockRows =
+            from product in unitOfWork.Repository<Product>().Query()
+            where product.IsActive && (request.ProductId == null || product.Id == request.ProductId)
+            join category in unitOfWork.Repository<Category>().Query()
+                on product.CategoryId equals category.Id
+            join unit in unitOfWork.Repository<ERP.Domain.Entities.Unit>().Query()
+                on product.UnitId equals unit.Id
+            join balance in balancesByProduct on product.Id equals balance.ProductId into productBalances
+            from balance in productBalances.DefaultIfEmpty()
+            select new CurrentStockRow(
+                product.Id,
+                product.ProductCode,
+                product.ProductName,
+                category.Name,
+                unit.Name,
+                balance == null ? product.OpeningStock : balance.Quantity,
+                product.MinimumStock,
+                product.MaximumStock,
+                product.PurchasePrice);
+        var alert = request.Alert?.ToLowerInvariant();
+        var hasClientFilters = !string.IsNullOrWhiteSpace(request.Page.Search)
+            || request.Page.Filters is { Count: > 0 }
+            || !string.IsNullOrWhiteSpace(request.Page.SortBy)
+            || alert is "low" or "maximum" or "out-of-stock";
+        var page = Math.Max(1, request.Page.Page);
+        var pageSize = Math.Clamp(request.Page.PageSize, 1, 200);
+        if (!hasClientFilters)
         {
-            var productBalances = balances.Where(balance => balance.ProductId == product.Id).ToArray();
-            var current = productBalances.Length == 0 ? product.OpeningStock : productBalances.Sum(balance => balance.Quantity);
-            return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["productId"] = product.Id, ["productCode"] = product.ProductCode,
-                ["productName"] = product.ProductName, ["categoryName"] = categories.GetValueOrDefault(product.CategoryId, string.Empty),
-                ["unitName"] = units.GetValueOrDefault(product.UnitId, string.Empty), ["currentStock"] = current,
-                ["minimumStock"] = product.MinimumStock, ["maximumStock"] = product.MaximumStock,
-                ["stockValue"] = current * product.PurchasePrice
-            };
-        }).ToList();
-        items = request.Alert?.ToLowerInvariant() switch
+            var totalCount = await stockRows.CountAsync(cancellationToken);
+            var pageRows = await stockRows.OrderBy(item => item.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync(cancellationToken);
+            return new PageResult<Dictionary<string, object?>>(
+                pageRows.Select(ToRecord).ToArray(), totalCount, page, pageSize);
+        }
+
+        var items = (await stockRows.ToListAsync(cancellationToken)).Select(ToRecord).ToList();
+        items = alert switch
         {
             "low" => items.Where(item => (decimal)item["currentStock"]! > 0 && (decimal)item["currentStock"]! <= (decimal)item["minimumStock"]!).ToList(),
             "maximum" => items.Where(item => item["maximumStock"] is decimal maximum && (decimal)item["currentStock"]! >= maximum).ToList(),
             "out-of-stock" => items.Where(item => (decimal)item["currentStock"]! <= 0).ToList(),
             _ => items
         };
-        if (request.ProductId is long productId)
-            items = items.Where(item => Convert.ToInt64(item["productId"]) == productId).ToList();
         items = StockPageBuilder.FilterSort(items, request.Page);
         return StockPageBuilder.Paginate(items, request.Page);
+    }
+
+    private static Dictionary<string, object?> ToRecord(CurrentStockRow row)
+    {
+        return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["productId"] = row.Id, ["productCode"] = row.ProductCode,
+            ["productName"] = row.ProductName, ["categoryName"] = row.CategoryName,
+            ["unitName"] = row.UnitName, ["currentStock"] = row.CurrentStock,
+            ["minimumStock"] = row.MinimumStock, ["maximumStock"] = row.MaximumStock,
+            ["stockValue"] = row.CurrentStock * row.PurchasePrice
+        };
     }
 }

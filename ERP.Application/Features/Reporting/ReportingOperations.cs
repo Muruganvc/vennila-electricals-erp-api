@@ -58,17 +58,41 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
     private static async Task<List<Dictionary<string, object?>>> SalesRows(IUnitOfWork uow, RunReportQuery request, CancellationToken token)
     {
         var invoices = await uow.Repository<SalesInvoice>().Query().Where(item => item.InvoiceDate >= request.From && item.InvoiceDate <= request.To && item.Status == "Posted").ToListAsync(token);
-        var customers = await uow.Repository<Customer>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        var paid = await uow.Repository<CustomerPaymentAllocation>().Query().ToListAsync(token);
-        var lines = await uow.Repository<SalesInvoiceLine>().Query().ToListAsync(token);
-        var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
-        var categories = await uow.Repository<Category>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        var brands = await uow.Repository<Brand>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var invoiceIds = invoices.Select(item => item.Id).ToArray();
+        var customerIds = invoices.Where(item => item.CustomerId.HasValue).Select(item => item.CustomerId!.Value).Distinct().ToArray();
+        var customers = customerIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Customer>().Query().Where(item => customerIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var paid = await uow.Repository<CustomerPaymentAllocation>().Query()
+            .Where(item => invoiceIds.Contains(item.SalesInvoiceId))
+            .GroupBy(item => item.SalesInvoiceId)
+            .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
+        var lines = await uow.Repository<SalesInvoiceLine>().Query()
+            .Where(item => invoiceIds.Contains(item.SalesInvoiceId)).ToListAsync(token);
+        var linesByInvoice = lines.GroupBy(item => item.SalesInvoiceId)
+            .ToDictionary(group => group.Key, group => group.ToArray());
+        var productIds = lines.Where(item => item.ProductId.HasValue).Select(item => item.ProductId!.Value).Distinct().ToArray();
+        var products = productIds.Length == 0
+            ? new Dictionary<long, Product>()
+            : await uow.Repository<Product>().Query().Where(item => productIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, token);
+        var categoryIds = products.Values.Select(item => item.CategoryId).Distinct().ToArray();
+        var brandIds = products.Values.Where(item => item.BrandId.HasValue).Select(item => item.BrandId!.Value).Distinct().ToArray();
+        var categories = categoryIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Category>().Query().Where(item => categoryIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var brands = brandIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Brand>().Query().Where(item => brandIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
         return invoices.Select(invoice =>
         {
-            var invoiceLines = lines.Where(line => line.SalesInvoiceId == invoice.Id).ToArray();
+            var invoiceLines = linesByInvoice.GetValueOrDefault(invoice.Id, []);
             var firstProduct = invoiceLines.FirstOrDefault() is { ProductId: { } productId } && products.TryGetValue(productId, out var product) ? product : null;
-            var paidAmount = paid.Where(item => item.SalesInvoiceId == invoice.Id).Sum(item => item.Amount);
+            var paidAmount = paid.GetValueOrDefault(invoice.Id);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
@@ -86,11 +110,20 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
     private static async Task<List<Dictionary<string, object?>>> PurchaseRows(IUnitOfWork uow, RunReportQuery request, CancellationToken token)
     {
         var invoices = await uow.Repository<PurchaseInvoice>().Query().Where(item => item.InvoiceDate >= request.From && item.InvoiceDate <= request.To && item.Status == "Posted").ToListAsync(token);
-        var suppliers = await uow.Repository<Supplier>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        var paid = await uow.Repository<SupplierPaymentAllocation>().Query().ToListAsync(token);
+        var invoiceIds = invoices.Select(item => item.Id).ToArray();
+        var supplierIds = invoices.Select(item => item.SupplierId).Distinct().ToArray();
+        var suppliers = supplierIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Supplier>().Query().Where(item => supplierIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var paid = await uow.Repository<SupplierPaymentAllocation>().Query()
+            .Where(item => invoiceIds.Contains(item.PurchaseInvoiceId))
+            .GroupBy(item => item.PurchaseInvoiceId)
+            .Select(group => new { InvoiceId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.InvoiceId, item => item.Amount, token);
         return invoices.Select(invoice =>
         {
-            var paidAmount = paid.Where(item => item.PurchaseInvoiceId == invoice.Id).Sum(item => item.Amount);
+            var paidAmount = paid.GetValueOrDefault(invoice.Id);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = invoice.Id, ["invoiceNumber"] = invoice.InvoiceNumber,
@@ -106,7 +139,11 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
     {
         var invoiceIds = await uow.Repository<SalesInvoice>().Query().Where(item => item.InvoiceDate >= request.From && item.InvoiceDate <= request.To && item.Status == "Posted").Select(item => item.Id).ToArrayAsync(token);
         var lines = await uow.Repository<SalesInvoiceLine>().Query().Where(item => invoiceIds.Contains(item.SalesInvoiceId)).ToListAsync(token);
-        var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
+        var productIds = lines.Where(item => item.ProductId.HasValue).Select(item => item.ProductId!.Value).Distinct().ToArray();
+        var products = productIds.Length == 0
+            ? new Dictionary<long, Product>()
+            : await uow.Repository<Product>().Query().Where(item => productIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, token);
         return lines.GroupBy(item => (item.ProductId, CustomName: item.ProductId is null ? item.ProductNameSnapshot : null)).Select(group =>
         {
             var product = group.Key.ProductId is { } productId ? products.GetValueOrDefault(productId) : null;
@@ -125,8 +162,16 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
     {
         var ids = await uow.Repository<SalesInvoice>().Query().Where(item => item.InvoiceDate >= request.From && item.InvoiceDate <= request.To && item.Status == "Posted").Select(item => item.Id).ToArrayAsync(token);
         var lines = await uow.Repository<SalesInvoiceLine>().Query().Where(item => ids.Contains(item.SalesInvoiceId)).ToListAsync(token);
-        var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
-        var categories = await uow.Repository<Category>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var productIds = lines.Where(item => item.ProductId.HasValue).Select(item => item.ProductId!.Value).Distinct().ToArray();
+        var products = productIds.Length == 0
+            ? new Dictionary<long, Product>()
+            : await uow.Repository<Product>().Query().Where(item => productIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, token);
+        var categoryIds = products.Values.Select(item => item.CategoryId).Distinct().ToArray();
+        var categories = categoryIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Category>().Query().Where(item => categoryIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
         return lines.Where(line => line.ProductId.HasValue && products.ContainsKey(line.ProductId.Value))
             .GroupBy(line => products[line.ProductId.GetValueOrDefault()].CategoryId).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
@@ -140,8 +185,16 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
     {
         var ids = await uow.Repository<SalesInvoice>().Query().Where(item => item.InvoiceDate >= request.From && item.InvoiceDate <= request.To && item.Status == "Posted").Select(item => item.Id).ToArrayAsync(token);
         var lines = await uow.Repository<SalesInvoiceLine>().Query().Where(item => ids.Contains(item.SalesInvoiceId)).ToListAsync(token);
-        var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
-        var brands = await uow.Repository<Brand>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var productIds = lines.Where(item => item.ProductId.HasValue).Select(item => item.ProductId!.Value).Distinct().ToArray();
+        var products = productIds.Length == 0
+            ? new Dictionary<long, Product>()
+            : await uow.Repository<Product>().Query().Where(item => productIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, token);
+        var brandIds = products.Values.Where(item => item.BrandId.HasValue).Select(item => item.BrandId!.Value).Distinct().ToArray();
+        var brands = brandIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Brand>().Query().Where(item => brandIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
         return lines.Where(line => line.ProductId.HasValue && products.TryGetValue(line.ProductId.Value, out var product) && product.BrandId.HasValue)
             .GroupBy(line => products[line.ProductId.GetValueOrDefault()].BrandId!.Value).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
@@ -154,13 +207,24 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
     private static async Task<List<Dictionary<string, object?>>> StockRows(IUnitOfWork uow, bool onlyLow, CancellationToken token)
     {
         var products = await uow.Repository<Product>().Query().Where(item => item.IsActive).ToListAsync(token);
-        var balances = await uow.Repository<StockBalance>().Query().ToListAsync(token);
-        var categories = await uow.Repository<Category>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        var brands = await uow.Repository<Brand>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var productIds = products.Select(item => item.Id).ToArray();
+        var balances = await uow.Repository<StockBalance>().Query().Where(item => productIds.Contains(item.ProductId))
+            .GroupBy(item => item.ProductId)
+            .Select(group => new { ProductId = group.Key, Quantity = group.Sum(item => item.Quantity) })
+            .ToDictionaryAsync(item => item.ProductId, item => item.Quantity, token);
+        var categoryIds = products.Select(item => item.CategoryId).Distinct().ToArray();
+        var brandIds = products.Where(item => item.BrandId.HasValue).Select(item => item.BrandId!.Value).Distinct().ToArray();
+        var categories = categoryIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Category>().Query().Where(item => categoryIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
+        var brands = brandIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Brand>().Query().Where(item => brandIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.Name, token);
         return products.Select(product =>
         {
-            var productBalances = balances.Where(item => item.ProductId == product.Id).ToArray();
-            var quantity = productBalances.Length == 0 ? product.OpeningStock : productBalances.Sum(item => item.Quantity);
+            var quantity = balances.GetValueOrDefault(product.Id, product.OpeningStock);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["id"] = product.Id, ["productId"] = product.Id, ["productCode"] = product.ProductCode,
@@ -177,7 +241,11 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
         var from = new DateTimeOffset(request.From.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var to = new DateTimeOffset(request.To.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var movements = await uow.Repository<StockMovement>().Query().Where(item => item.OccurredAt >= from && item.OccurredAt < to).ToListAsync(token);
-        var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, item => item.ProductName, token);
+        var productIds = movements.Select(item => item.ProductId).Distinct().ToArray();
+        var products = productIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<Product>().Query().Where(item => productIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.ProductName, token);
         return movements.Select(item => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["id"] = item.Id, ["occurredAt"] = item.OccurredAt,
@@ -255,51 +323,125 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var monthStart = new DateOnly(today.Year, today.Month, 1);
-        var products = await unitOfWork.Repository<Product>().Query().Where(item => item.IsActive).ToListAsync(cancellationToken);
+        var firstChartMonth = monthStart.AddMonths(-5);
+        var nextMonth = monthStart.AddMonths(1);
+        var products = await unitOfWork.Repository<Product>().Query()
+            .Where(item => item.IsActive)
+            .Select(item => new
+            {
+                item.Id,
+                item.ProductName,
+                item.ProductCode,
+                item.OpeningStock,
+                item.MinimumStock,
+                item.PurchasePrice
+            })
+            .ToListAsync(cancellationToken);
         var categories = await unitOfWork.Repository<Category>().Query().CountAsync(cancellationToken);
-        var balances = await unitOfWork.Repository<StockBalance>().Query().ToListAsync(cancellationToken);
-        var sales = await unitOfWork.Repository<SalesInvoice>().Query().Where(item => item.Status == "Posted").ToListAsync(cancellationToken);
-        var purchases = await unitOfWork.Repository<PurchaseInvoice>().Query().Where(item => item.Status == "Posted").ToListAsync(cancellationToken);
-        var productIds = products.Select(item => item.Id).ToHashSet();
-        var stockByProduct = balances.Where(item => productIds.Contains(item.ProductId)).GroupBy(item => item.ProductId).ToDictionary(group => group.Key, group => group.Sum(item => item.Quantity));
-        var lineRows = await unitOfWork.Repository<SalesInvoiceLine>().Query().ToListAsync(cancellationToken);
-        var customers = await unitOfWork.Repository<Customer>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
-        var suppliers = await unitOfWork.Repository<Supplier>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
-        var recentSales = sales.OrderByDescending(item => item.InvoiceDate).Take(8).Select(item => new Dictionary<string, object?>
+        var stockByProduct = await unitOfWork.Repository<StockBalance>().Query()
+            .GroupBy(item => item.ProductId)
+            .Select(group => new { ProductId = group.Key, Quantity = group.Sum(item => item.Quantity) })
+            .ToDictionaryAsync(item => item.ProductId, item => item.Quantity, cancellationToken);
+        var sales = await unitOfWork.Repository<SalesInvoice>().Query()
+            .Where(item => item.Status == "Posted" && item.InvoiceDate >= firstChartMonth && item.InvoiceDate < nextMonth)
+            .Select(item => new { item.InvoiceDate, item.TotalAmount })
+            .ToListAsync(cancellationToken);
+        var purchases = await unitOfWork.Repository<PurchaseInvoice>().Query()
+            .Where(item => item.Status == "Posted" && item.InvoiceDate >= firstChartMonth && item.InvoiceDate < nextMonth)
+            .Select(item => new { item.InvoiceDate, item.TotalAmount })
+            .ToListAsync(cancellationToken);
+        var recentSalesRows = await (
+            from invoice in unitOfWork.Repository<SalesInvoice>().Query()
+            where invoice.Status == "Posted"
+            join customer in unitOfWork.Repository<Customer>().Query()
+                on invoice.CustomerId equals (long?)customer.Id into matchingCustomers
+            from customer in matchingCustomers.DefaultIfEmpty()
+            orderby invoice.InvoiceDate descending, invoice.Id descending
+            select new
+            {
+                invoice.Id,
+                invoice.InvoiceNumber,
+                CustomerName = customer == null ? "Walk-in" : customer.Name,
+                invoice.InvoiceDate,
+                invoice.TotalAmount,
+                invoice.Status
+            })
+            .Take(8)
+            .ToListAsync(cancellationToken);
+        var recentPurchaseRows = await (
+            from invoice in unitOfWork.Repository<PurchaseInvoice>().Query()
+            where invoice.Status == "Posted"
+            join supplier in unitOfWork.Repository<Supplier>().Query()
+                on invoice.SupplierId equals supplier.Id
+            orderby invoice.InvoiceDate descending, invoice.Id descending
+            select new
+            {
+                invoice.Id,
+                invoice.InvoiceNumber,
+                SupplierName = supplier.Name,
+                invoice.InvoiceDate,
+                invoice.TotalAmount,
+                invoice.Status
+            })
+            .Take(8)
+            .ToListAsync(cancellationToken);
+        var topProductSales = await unitOfWork.Repository<SalesInvoiceLine>().Query()
+            .GroupBy(item => new
+            {
+                item.ProductId,
+                ProductName = item.ProductId == null ? item.ProductNameSnapshot : null
+            })
+            .Select(group => new
+            {
+                group.Key.ProductId,
+                group.Key.ProductName,
+                QuantitySold = group.Sum(item => item.Quantity),
+                Revenue = group.Sum(item => item.LineTotal)
+            })
+            .OrderByDescending(item => item.Revenue)
+            .Take(10)
+            .ToListAsync(cancellationToken);
+        var productById = products.ToDictionary(item => item.Id);
+        var stockByActiveProduct = products.Select(product => new
+        {
+            Product = product,
+            Quantity = stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock)
+        }).ToArray();
+        var recentSales = recentSalesRows.Select(item => new Dictionary<string, object?>
         {
             ["id"] = item.Id, ["reference"] = item.InvoiceNumber,
-            ["partyName"] = item.CustomerId is { } customerId ? customers.GetValueOrDefault(customerId, "Walk-in") : "Walk-in",
-            ["date"] = item.InvoiceDate, ["amount"] = item.TotalAmount, ["status"] = item.Status
+            ["partyName"] = item.CustomerName, ["date"] = item.InvoiceDate,
+            ["amount"] = item.TotalAmount, ["status"] = item.Status
         }).ToArray();
-        var recentPurchases = purchases.OrderByDescending(item => item.InvoiceDate).Take(8).Select(item => new Dictionary<string, object?>
+        var recentPurchases = recentPurchaseRows.Select(item => new Dictionary<string, object?>
         {
             ["id"] = item.Id, ["reference"] = item.InvoiceNumber,
-            ["partyName"] = suppliers.GetValueOrDefault(item.SupplierId, string.Empty),
+            ["partyName"] = item.SupplierName,
             ["date"] = item.InvoiceDate, ["amount"] = item.TotalAmount, ["status"] = item.Status
         }).ToArray();
-        var topProducts = lineRows.GroupBy(item => (item.ProductId, CustomName: item.ProductId is null ? item.ProductNameSnapshot : null)).Select(group =>
+        var topProducts = topProductSales.Select(group =>
         {
-            var product = group.Key.ProductId is { } productId ? products.FirstOrDefault(item => item.Id == productId) : null;
+            var product = group.ProductId is { } productId ? productById.GetValueOrDefault(productId) : null;
             return new Dictionary<string, object?>
             {
-                ["id"] = group.Key.ProductId, ["productName"] = product?.ProductName ?? group.Key.CustomName ?? string.Empty,
-                ["productCode"] = product?.ProductCode ?? string.Empty, ["quantitySold"] = group.Sum(item => item.Quantity),
-                ["revenue"] = group.Sum(item => item.LineTotal)
+                ["id"] = group.ProductId, ["productName"] = product?.ProductName ?? group.ProductName ?? string.Empty,
+                ["productCode"] = product?.ProductCode ?? string.Empty, ["quantitySold"] = group.QuantitySold,
+                ["revenue"] = group.Revenue
             };
-        }).OrderByDescending(item => (decimal)item["revenue"]!).Take(10).ToArray();
+        }).ToArray();
         var labels = Enumerable.Range(0, 6).Select(offset => monthStart.AddMonths(offset - 5)).ToArray();
         var chartSales = labels.Select(month => sales.Where(item => item.InvoiceDate.Year == month.Year && item.InvoiceDate.Month == month.Month).Sum(item => item.TotalAmount)).ToArray();
         var chartPurchases = labels.Select(month => purchases.Where(item => item.InvoiceDate.Year == month.Year && item.InvoiceDate.Month == month.Month).Sum(item => item.TotalAmount)).ToArray();
         return new Dictionary<string, object?>
         {
             ["totalProducts"] = products.Count, ["totalCategories"] = categories,
-            ["totalStockValue"] = products.Sum(product => stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock) * product.PurchasePrice),
+            ["totalStockValue"] = stockByActiveProduct.Sum(item => item.Quantity * item.Product.PurchasePrice),
             ["todaysSales"] = sales.Where(item => item.InvoiceDate == today).Sum(item => item.TotalAmount),
             ["todaysPurchases"] = purchases.Where(item => item.InvoiceDate == today).Sum(item => item.TotalAmount),
             ["monthlySales"] = sales.Where(item => item.InvoiceDate >= monthStart).Sum(item => item.TotalAmount),
             ["monthlyPurchases"] = purchases.Where(item => item.InvoiceDate >= monthStart).Sum(item => item.TotalAmount),
-            ["lowStockProducts"] = products.Count(product => stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock) > 0 && stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock) <= product.MinimumStock),
-            ["outOfStockProducts"] = products.Count(product => stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock) <= 0),
+            ["lowStockProducts"] = stockByActiveProduct.Count(item => item.Quantity > 0 && item.Quantity <= item.Product.MinimumStock),
+            ["outOfStockProducts"] = stockByActiveProduct.Count(item => item.Quantity <= 0),
             ["salesPurchases"] = new { labels = labels.Select(item => item.ToString("MMM yyyy")).ToArray(), sales = chartSales, purchases = chartPurchases },
             ["recentSales"] = recentSales, ["recentPurchases"] = recentPurchases,
             ["topSellingProducts"] = topProducts

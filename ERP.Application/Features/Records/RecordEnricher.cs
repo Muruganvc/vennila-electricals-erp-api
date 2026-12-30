@@ -26,9 +26,12 @@ internal static class RecordEnricher
             var categories = await unitOfWork.Repository<Category>().Query().Where(item => categoryIds.Contains(item.Id)).ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
             var brands = await unitOfWork.Repository<Brand>().Query().Where(item => brandIds.Contains(item.Id)).ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
             var units = await unitOfWork.Repository<ERP.Domain.Entities.Unit>().Query().Where(item => unitIds.Contains(item.Id)).ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
-            var balances = await unitOfWork.Repository<StockBalance>().Query().Where(item => ids.Contains(item.ProductId)).ToListAsync(cancellationToken);
+            var balances = await unitOfWork.Repository<StockBalance>().Query().Where(item => ids.Contains(item.ProductId))
+                .GroupBy(item => item.ProductId)
+                .Select(group => new { ProductId = group.Key, Quantity = group.Sum(item => item.Quantity) })
+                .ToDictionaryAsync(item => item.ProductId, item => item.Quantity, cancellationToken);
             var images = await unitOfWork.Repository<ProductImage>().Query().Where(item => ids.Contains(item.ProductId) && item.IsPrimary)
-                .Select(item => item.ProductId).ToArrayAsync(cancellationToken);
+                .Select(item => item.ProductId).ToHashSetAsync(cancellationToken);
             for (var index = 0; index < products.Length; index++)
             {
                 var product = products[index];
@@ -36,8 +39,7 @@ internal static class RecordEnricher
                 record["categoryName"] = categories.GetValueOrDefault(product.CategoryId, string.Empty);
                 record["brandName"] = product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId, string.Empty) : string.Empty;
                 record["unitName"] = units.GetValueOrDefault(product.UnitId, string.Empty);
-                var productBalances = balances.Where(item => item.ProductId == product.Id).ToArray();
-                record["currentStock"] = productBalances.Length == 0 ? product.OpeningStock : productBalances.Sum(item => item.Quantity);
+                record["currentStock"] = balances.GetValueOrDefault(product.Id, product.OpeningStock);
                 if (images.Contains(product.Id))
                     record["imageUrl"] = $"/api/products/{product.Id}/image";
             }
@@ -70,9 +72,11 @@ internal static class RecordEnricher
                                where ids.Contains(assignment.UserId)
                                select new { assignment.UserId, assignment.RoleId, role.Name })
                 .ToListAsync(cancellationToken);
+            var rolesByUser = roles.GroupBy(item => item.UserId)
+                .ToDictionary(group => group.Key, group => group.ToArray());
             for (var index = 0; index < users.Length; index++)
             {
-                var assigned = roles.Where(item => item.UserId == users[index].Id).ToArray();
+                var assigned = rolesByUser.GetValueOrDefault(users[index].Id, []);
                 records[index]["roleNames"] = string.Join(", ", assigned.Select(item => item.Name));
                 records[index]["roleIds"] = assigned.Select(item => item.RoleId).ToArray();
             }
@@ -83,48 +87,69 @@ internal static class RecordEnricher
             var ids = roles.Select(item => item.Id).ToArray();
             var userLinks = await unitOfWork.Repository<UserRole>().Query().Where(item => ids.Contains(item.RoleId)).ToListAsync(cancellationToken);
             var permissionLinks = await unitOfWork.Repository<RolePermission>().Query().Where(item => ids.Contains(item.RoleId)).ToListAsync(cancellationToken);
+            var usersByRole = userLinks.GroupBy(item => item.RoleId)
+                .ToDictionary(group => group.Key, group => group.Count());
+            var permissionsByRole = permissionLinks.GroupBy(item => item.RoleId)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.PermissionId).ToArray());
             for (var index = 0; index < roles.Length; index++)
             {
-                records[index]["userCount"] = userLinks.Count(item => item.RoleId == roles[index].Id);
-                records[index]["permissionCount"] = permissionLinks.Count(item => item.RoleId == roles[index].Id);
-                records[index]["permissionIds"] = permissionLinks.Where(item => item.RoleId == roles[index].Id).Select(item => item.PermissionId).ToArray();
+                var permissionIds = permissionsByRole.GetValueOrDefault(roles[index].Id, []);
+                records[index]["userCount"] = usersByRole.GetValueOrDefault(roles[index].Id);
+                records[index]["permissionCount"] = permissionIds.Length;
+                records[index]["permissionIds"] = permissionIds;
             }
         }
         else if (typeof(TEntity) == typeof(Supplier))
         {
             var suppliers = entities.Cast<Supplier>().ToArray();
             var ids = suppliers.Select(item => item.Id).ToArray();
-            var invoices = await unitOfWork.Repository<PurchaseInvoice>().Query().Where(item => ids.Contains(item.SupplierId)).ToListAsync(cancellationToken);
-            var allocations = await (from payment in unitOfWork.Repository<SupplierPayment>().Query()
-                                     join allocation in unitOfWork.Repository<SupplierPaymentAllocation>().Query() on payment.Id equals allocation.SupplierPaymentId
-                                     where ids.Contains(payment.SupplierId)
-                                     select new { payment.SupplierId, allocation.Amount }).ToListAsync(cancellationToken);
-            var returns = await (from invoice in unitOfWork.Repository<PurchaseInvoice>().Query()
-                                 join returned in unitOfWork.Repository<PurchaseReturn>().Query() on invoice.Id equals returned.PurchaseInvoiceId
-                                 where ids.Contains(invoice.SupplierId)
-                                 select new { invoice.SupplierId, returned.TotalAmount }).ToListAsync(cancellationToken);
+            var invoicedBySupplier = await unitOfWork.Repository<PurchaseInvoice>().Query()
+                .Where(item => ids.Contains(item.SupplierId))
+                .GroupBy(item => item.SupplierId)
+                .Select(group => new { SupplierId = group.Key, Amount = group.Sum(item => item.TotalAmount) })
+                .ToDictionaryAsync(item => item.SupplierId, item => item.Amount, cancellationToken);
+            var paidBySupplier = await (from payment in unitOfWork.Repository<SupplierPayment>().Query()
+                                        join allocation in unitOfWork.Repository<SupplierPaymentAllocation>().Query() on payment.Id equals allocation.SupplierPaymentId
+                                        where ids.Contains(payment.SupplierId)
+                                        group allocation by payment.SupplierId into grouped
+                                        select new { SupplierId = grouped.Key, Amount = grouped.Sum(item => item.Amount) })
+                .ToDictionaryAsync(item => item.SupplierId, item => item.Amount, cancellationToken);
+            var returnedBySupplier = await (from invoice in unitOfWork.Repository<PurchaseInvoice>().Query()
+                                            join returned in unitOfWork.Repository<PurchaseReturn>().Query() on invoice.Id equals returned.PurchaseInvoiceId
+                                            where ids.Contains(invoice.SupplierId)
+                                            group returned by invoice.SupplierId into grouped
+                                            select new { SupplierId = grouped.Key, Amount = grouped.Sum(item => item.TotalAmount) })
+                .ToDictionaryAsync(item => item.SupplierId, item => item.Amount, cancellationToken);
             for (var index = 0; index < suppliers.Length; index++)
-                records[index]["outstanding"] = invoices.Where(item => item.SupplierId == suppliers[index].Id).Sum(item => item.TotalAmount) -
-                    allocations.Where(item => item.SupplierId == suppliers[index].Id).Sum(item => item.Amount) -
-                    returns.Where(item => item.SupplierId == suppliers[index].Id).Sum(item => item.TotalAmount);
+                records[index]["outstanding"] = invoicedBySupplier.GetValueOrDefault(suppliers[index].Id) -
+                    paidBySupplier.GetValueOrDefault(suppliers[index].Id) -
+                    returnedBySupplier.GetValueOrDefault(suppliers[index].Id);
         }
         else if (typeof(TEntity) == typeof(Customer))
         {
             var customers = entities.Cast<Customer>().ToArray();
             var ids = customers.Select(item => item.Id).ToArray();
-            var invoices = await unitOfWork.Repository<SalesInvoice>().Query().Where(item => item.CustomerId.HasValue && ids.Contains(item.CustomerId.Value)).ToListAsync(cancellationToken);
-            var allocations = await (from payment in unitOfWork.Repository<CustomerPayment>().Query()
-                                     join allocation in unitOfWork.Repository<CustomerPaymentAllocation>().Query() on payment.Id equals allocation.CustomerPaymentId
-                                     where ids.Contains(payment.CustomerId)
-                                     select new { payment.CustomerId, allocation.Amount }).ToListAsync(cancellationToken);
-            var returns = await (from invoice in unitOfWork.Repository<SalesInvoice>().Query()
-                                 join returned in unitOfWork.Repository<SalesReturn>().Query() on invoice.Id equals returned.SalesInvoiceId
-                                 where invoice.CustomerId.HasValue && ids.Contains(invoice.CustomerId.Value)
-                                 select new { CustomerId = invoice.CustomerId!.Value, returned.TotalAmount }).ToListAsync(cancellationToken);
+            var invoicedByCustomer = await unitOfWork.Repository<SalesInvoice>().Query()
+                .Where(item => item.CustomerId.HasValue && ids.Contains(item.CustomerId.Value))
+                .GroupBy(item => item.CustomerId!.Value)
+                .Select(group => new { CustomerId = group.Key, Amount = group.Sum(item => item.TotalAmount) })
+                .ToDictionaryAsync(item => item.CustomerId, item => item.Amount, cancellationToken);
+            var paidByCustomer = await (from payment in unitOfWork.Repository<CustomerPayment>().Query()
+                                        join allocation in unitOfWork.Repository<CustomerPaymentAllocation>().Query() on payment.Id equals allocation.CustomerPaymentId
+                                        where ids.Contains(payment.CustomerId)
+                                        group allocation by payment.CustomerId into grouped
+                                        select new { CustomerId = grouped.Key, Amount = grouped.Sum(item => item.Amount) })
+                .ToDictionaryAsync(item => item.CustomerId, item => item.Amount, cancellationToken);
+            var returnedByCustomer = await (from invoice in unitOfWork.Repository<SalesInvoice>().Query()
+                                            join returned in unitOfWork.Repository<SalesReturn>().Query() on invoice.Id equals returned.SalesInvoiceId
+                                            where invoice.CustomerId.HasValue && ids.Contains(invoice.CustomerId.Value)
+                                            group returned by invoice.CustomerId!.Value into grouped
+                                            select new { CustomerId = grouped.Key, Amount = grouped.Sum(item => item.TotalAmount) })
+                .ToDictionaryAsync(item => item.CustomerId, item => item.Amount, cancellationToken);
             for (var index = 0; index < customers.Length; index++)
-                records[index]["outstanding"] = invoices.Where(item => item.CustomerId == customers[index].Id).Sum(item => item.TotalAmount) -
-                    allocations.Where(item => item.CustomerId == customers[index].Id).Sum(item => item.Amount) -
-                    returns.Where(item => item.CustomerId == customers[index].Id).Sum(item => item.TotalAmount);
+                records[index]["outstanding"] = invoicedByCustomer.GetValueOrDefault(customers[index].Id) -
+                    paidByCustomer.GetValueOrDefault(customers[index].Id) -
+                    returnedByCustomer.GetValueOrDefault(customers[index].Id);
         }
     }
 }
