@@ -61,6 +61,11 @@ builder.Services.AddRateLimiter(options => options.AddGuestOrderRateLimit());
 var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     ?? [];
+var hasConfiguredOrigins = allowedOrigins.Length > 0;
+allowedOrigins = allowedOrigins
+    .Concat(["https://localhost", "capacitor://localhost"])
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 if (builder.Environment.IsDevelopment())
     allowedOrigins = allowedOrigins
         .Concat(["http://localhost:4200", "https://localhost:4200"])
@@ -95,8 +100,8 @@ builder.Services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHand
 
 var app = builder.Build();
 
-if (allowedOrigins.Length == 0)
-    app.Logger.LogWarning("Cors:AllowedOrigins is not configured; cross-origin browser requests will not be allowed.");
+if (!hasConfiguredOrigins)
+    app.Logger.LogWarning("Cors:AllowedOrigins is not configured; only built-in local and packaged Capacitor app origins will be allowed.");
 
 app.UseExceptionHandler();
 app.UseRouting();
