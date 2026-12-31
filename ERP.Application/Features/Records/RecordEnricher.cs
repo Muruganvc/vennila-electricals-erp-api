@@ -1,15 +1,12 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
-
 namespace ERP.Application.Features.Records;
 
 internal static class RecordEnricher
 {
+    /// <summary>Adds related labels and calculated values to records for supported entity types.</summary>
     public static async Task EnrichAsync<TEntity>(
         IUnitOfWork unitOfWork,
         IReadOnlyList<TEntity> entities,
-        IReadOnlyList<Dictionary<string, object?>> records,
+        IReadOnlyList<RecordDto> records,
         CancellationToken cancellationToken)
         where TEntity : Entity
     {
@@ -36,12 +33,12 @@ internal static class RecordEnricher
             {
                 var product = products[index];
                 var record = records[index];
-                record["categoryName"] = categories.GetValueOrDefault(product.CategoryId, string.Empty);
-                record["brandName"] = product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId, string.Empty) : string.Empty;
-                record["unitName"] = units.GetValueOrDefault(product.UnitId, string.Empty);
-                record["currentStock"] = balances.GetValueOrDefault(product.Id, product.OpeningStock);
+                record.SetValue("categoryName", categories.GetValueOrDefault(product.CategoryId, string.Empty));
+                record.SetValue("brandName", product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId, string.Empty) : string.Empty);
+                record.SetValue("unitName", units.GetValueOrDefault(product.UnitId, string.Empty));
+                record.SetValue("currentStock", balances.GetValueOrDefault(product.Id, product.OpeningStock));
                 if (images.Contains(product.Id))
-                    record["imageUrl"] = $"/api/products/{product.Id}/image";
+                    record.SetValue("imageUrl", $"/api/products/{product.Id}/image");
             }
         }
         else if (typeof(TEntity) == typeof(Subcategory))
@@ -50,7 +47,7 @@ internal static class RecordEnricher
             var categoryIds = subcategories.Select(item => item.CategoryId).Distinct().ToArray();
             var names = await unitOfWork.Repository<Category>().Query().Where(item => categoryIds.Contains(item.Id)).ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
             for (var index = 0; index < subcategories.Length; index++)
-                records[index]["categoryName"] = names.GetValueOrDefault(subcategories[index].CategoryId, string.Empty);
+                records[index].SetValue("categoryName", names.GetValueOrDefault(subcategories[index].CategoryId, string.Empty));
         }
         else if (typeof(TEntity) == typeof(Brand))
         {
@@ -62,7 +59,7 @@ internal static class RecordEnricher
             var categoryIdsByBrand = mappings.GroupBy(item => item.BrandId)
                 .ToDictionary(group => group.Key, group => group.Select(item => item.CategoryId).ToArray());
             for (var index = 0; index < brands.Length; index++)
-                records[index]["categoryIds"] = categoryIdsByBrand.GetValueOrDefault(brands[index].Id, []);
+                records[index].SetValue("categoryIds", categoryIdsByBrand.GetValueOrDefault(brands[index].Id, []));
         }
         else if (typeof(TEntity) == typeof(AppUser))
         {
@@ -78,8 +75,8 @@ internal static class RecordEnricher
             for (var index = 0; index < users.Length; index++)
             {
                 var assigned = rolesByUser.GetValueOrDefault(users[index].Id, []);
-                records[index]["roleNames"] = string.Join(", ", assigned.Select(item => item.Name));
-                records[index]["roleIds"] = assigned.Select(item => item.RoleId).ToArray();
+                records[index].SetValue("roleNames", string.Join(", ", assigned.Select(item => item.Name)));
+                records[index].SetValue("roleIds", assigned.Select(item => item.RoleId).ToArray());
             }
         }
         else if (typeof(TEntity) == typeof(Role))
@@ -95,9 +92,9 @@ internal static class RecordEnricher
             for (var index = 0; index < roles.Length; index++)
             {
                 var permissionIds = permissionsByRole.GetValueOrDefault(roles[index].Id, []);
-                records[index]["userCount"] = usersByRole.GetValueOrDefault(roles[index].Id);
-                records[index]["permissionCount"] = permissionIds.Length;
-                records[index]["permissionIds"] = permissionIds;
+                records[index].SetValue("userCount", usersByRole.GetValueOrDefault(roles[index].Id));
+                records[index].SetValue("permissionCount", permissionIds.Length);
+                records[index].SetValue("permissionIds", permissionIds);
             }
         }
         else if (typeof(TEntity) == typeof(Supplier))
@@ -122,9 +119,9 @@ internal static class RecordEnricher
                                             select new { SupplierId = grouped.Key, Amount = grouped.Sum(item => item.TotalAmount) })
                 .ToDictionaryAsync(item => item.SupplierId, item => item.Amount, cancellationToken);
             for (var index = 0; index < suppliers.Length; index++)
-                records[index]["outstanding"] = invoicedBySupplier.GetValueOrDefault(suppliers[index].Id) -
+                records[index].SetValue("outstanding", invoicedBySupplier.GetValueOrDefault(suppliers[index].Id) -
                     paidBySupplier.GetValueOrDefault(suppliers[index].Id) -
-                    returnedBySupplier.GetValueOrDefault(suppliers[index].Id);
+                    returnedBySupplier.GetValueOrDefault(suppliers[index].Id));
         }
         else if (typeof(TEntity) == typeof(Customer))
         {
@@ -148,9 +145,9 @@ internal static class RecordEnricher
                                             select new { CustomerId = grouped.Key, Amount = grouped.Sum(item => item.TotalAmount) })
                 .ToDictionaryAsync(item => item.CustomerId, item => item.Amount, cancellationToken);
             for (var index = 0; index < customers.Length; index++)
-                records[index]["outstanding"] = invoicedByCustomer.GetValueOrDefault(customers[index].Id) -
+                records[index].SetValue("outstanding", invoicedByCustomer.GetValueOrDefault(customers[index].Id) -
                     paidByCustomer.GetValueOrDefault(customers[index].Id) -
-                    returnedByCustomer.GetValueOrDefault(customers[index].Id);
+                    returnedByCustomer.GetValueOrDefault(customers[index].Id));
         }
     }
 }

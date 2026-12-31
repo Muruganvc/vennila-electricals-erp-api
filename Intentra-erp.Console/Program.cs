@@ -1,7 +1,3 @@
-using System.Diagnostics;
-using System.Text.RegularExpressions;
-using Npgsql;
-
 Console.WriteLine("Inventra PostgreSQL script runner");
 Console.Write("PostgreSQL connection string: ");
 var connectionString = Console.ReadLine();
@@ -128,7 +124,7 @@ static async Task RunWithProgressAsync(string label, Func<Task> operation)
         return;
     }
 
-    var spinner = new[] { '|', '/', '-', '\\' };
+    char[] spinner = ['|', '/', '-', '\\'];
     var stopwatch = Stopwatch.StartNew();
     var task = operation();
     var spinnerIndex = 0;
@@ -157,8 +153,8 @@ static async Task<string[]> FindExistingApplicationTablesAsync(
     await using var command = new NpgsqlCommand(query, database);
     command.Parameters.AddWithValue("tableNames", applicationTables.ToArray());
     await using var reader = await command.ExecuteReaderAsync();
-    var existingTables = new List<string>();
+    List<string> existingTables = [];
     while (await reader.ReadAsync())
         existingTables.Add(reader.GetString(0));
-    return existingTables.ToArray();
+    return [.. existingTables];
 }

@@ -1,0 +1,28 @@
+namespace ERP.Application.Features.Commerce;
+
+public sealed record PurchaseInvoiceDetailRecord(
+    long Id,
+    string InvoiceNumber,
+    string SupplierInvoiceNumber,
+    string? SupplierName,
+    string? PartyName,
+    string? SupplierCode,
+    string? SupplierPhone,
+    string? SupplierEmail,
+    string? SupplierGstin,
+    string? SupplierAddress,
+    string? CompanyName,
+    string? CompanyLegalName,
+    string? CompanyPhone,
+    string? CompanyEmail,
+    string? CompanyGstin,
+    string? CompanyAddress,
+    DateOnly InvoiceDate,
+    decimal Subtotal,
+    decimal DiscountTotal,
+    decimal TaxAmount,
+    decimal TotalAmount,
+    decimal PaidAmount,
+    decimal BalanceAmount,
+    string PaymentStatus,
+    IReadOnlyList<PurchaseInvoiceLineRecord> Lines) : InvoiceDetailRecord;

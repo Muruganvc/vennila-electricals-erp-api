@@ -1,16 +1,3 @@
-using ERP.Infrastructure;
-using ERP.Api.Services;
-using ERP.Application.Abstractions.Auditing;
-using ERP.Application;
-using ERP.Application.Abstractions.Persistence;
-using ERP.Api.Endpoints;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.OpenApi;
-using Microsoft.OpenApi;
-using Microsoft.IdentityModel.Tokens;
-using Scalar.AspNetCore;
-
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
@@ -62,15 +49,13 @@ var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     ?? [];
 var hasConfiguredOrigins = allowedOrigins.Length > 0;
-allowedOrigins = allowedOrigins
+allowedOrigins = [.. allowedOrigins
     .Concat(["https://localhost", "capacitor://localhost"])
-    .Distinct(StringComparer.OrdinalIgnoreCase)
-    .ToArray();
+    .Distinct(StringComparer.OrdinalIgnoreCase)];
 if (builder.Environment.IsDevelopment())
-    allowedOrigins = allowedOrigins
+    allowedOrigins = [.. allowedOrigins
         .Concat(["http://localhost:4200", "https://localhost:4200"])
-        .Distinct(StringComparer.OrdinalIgnoreCase)
-        .ToArray();
+        .Distinct(StringComparer.OrdinalIgnoreCase)];
 builder.Services.AddCors(options => options.AddPolicy("Angular", policy =>
     policy.WithOrigins(allowedOrigins)
         .AllowAnyHeader()

@@ -1,14 +1,8 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Features.Records;
-using ERP.Domain.Entities;
-using ERP.Infrastructure.Persistence;
-using MediatR;
-using Microsoft.EntityFrameworkCore;
-
 namespace ERP.Api.Endpoints;
 
 public static class ApiEndpoints
 {
+    /// <summary>Maps the shared API routes and feature endpoint groups.</summary>
     public static IEndpointRouteBuilder MapInventraApi(this IEndpointRouteBuilder endpoints)
     {
         var api = endpoints.MapGroup("/api");
@@ -30,8 +24,6 @@ public static class ApiEndpoints
         api.MapRecordResource<ERP.Domain.Entities.Unit>("/units", "units");
         api.MapRecordResource<Supplier>("/suppliers", "suppliers");
         api.MapRecordResource<Customer>("/customers", "customers");
-        api.MapRecordResource<Employee>("/employees", "employees");
-        api.MapRecordResource<LeaveType>("/leave-types", "leave-types");
         api.MapRecordResource<TaxRate>("/tax-rates", "tax");
         api.MapRecordResource<Product>("/products", "products");
         api.MapGet("/products/{id:long}/image", GetProductImage)
@@ -49,7 +41,6 @@ public static class ApiEndpoints
         api.MapGet("/company-profile", GetCompanyProfile).WithName("GetCompanyProfile").RequireAuthorization("permission:settings.read");
         api.MapPut("/company-profile", UpdateCompanyProfile).WithName("UpdateCompanyProfile").RequireAuthorization("permission:settings.update");
         api.MapInventoryEndpoints();
-        api.MapWorkforceRequestEndpoints();
         api.MapCommerceEndpoints();
         api.MapGuestOrderEndpoints();
         api.MapReportingEndpoints();

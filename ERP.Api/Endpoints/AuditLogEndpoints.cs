@@ -1,32 +1,8 @@
-using System.Text.Json;
-using ERP.Application.Abstractions.Persistence;
-using ERP.Domain.Entities;
-using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.EntityFrameworkCore;
-
 namespace ERP.Api.Endpoints;
-
-/// <summary>One paginated audit-log result.</summary>
-public sealed record AuditLogPageResponse(
-    IReadOnlyList<AuditLogResponse> Items,
-    int TotalCount,
-    int Page,
-    int PageSize);
-
-/// <summary>An audited entity operation and its recorded field changes.</summary>
-public sealed record AuditLogResponse(
-    long Id,
-    string? UserName,
-    string Action,
-    string EntityType,
-    string? EntityId,
-    DateTimeOffset OccurredAt,
-    Guid? CorrelationId,
-    string? IpAddress,
-    JsonElement? Changes);
 
 public static class AuditLogEndpoints
 {
+    /// <summary>Maps the restricted audit-log listing route.</summary>
     public static IEndpointRouteBuilder MapAuditLogEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/administration/audit-logs", ListAuditLogs)

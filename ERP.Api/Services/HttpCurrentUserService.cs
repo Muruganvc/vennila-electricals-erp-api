@@ -1,6 +1,3 @@
-using System.Security.Claims;
-using ERP.Application.Abstractions.Auditing;
-
 namespace ERP.Api.Services;
 
 public sealed class HttpCurrentUserService(IHttpContextAccessor httpContextAccessor) : ICurrentUserService

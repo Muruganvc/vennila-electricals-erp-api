@@ -1,11 +1,8 @@
-using ERP.Application.Features.Inventory;
-using ERP.Application.Features.Records;
-using MediatR;
-
 namespace ERP.Api.Endpoints;
 
 public static class InventoryEndpoints
 {
+    /// <summary>Maps stock query, adjustment, and transfer routes.</summary>
     public static IEndpointRouteBuilder MapInventoryEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/inventory");

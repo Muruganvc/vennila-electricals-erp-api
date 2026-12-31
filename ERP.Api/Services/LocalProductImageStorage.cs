@@ -1,5 +1,3 @@
-using ERP.Application.Abstractions.Persistence;
-
 namespace ERP.Api.Services;
 
 public sealed class LocalProductImageStorage : IProductImageStorage
@@ -16,6 +14,7 @@ public sealed class LocalProductImageStorage : IProductImageStorage
         Directory.CreateDirectory(_root);
     }
 
+    /// <summary>Saves an image using a generated storage key and returns that key.</summary>
     public async Task<string> SaveAsync(Stream content, string extension, CancellationToken cancellationToken = default)
     {
         if (!AllowedExtensions.Contains(extension))
@@ -27,6 +26,7 @@ public sealed class LocalProductImageStorage : IProductImageStorage
         return key;
     }
 
+    /// <summary>Opens a stored image for reading, or returns null when the key is invalid or absent.</summary>
     public Task<Stream?> OpenReadAsync(string storageKey, CancellationToken cancellationToken = default)
     {
         if (!IsSafeKey(storageKey))
@@ -38,6 +38,7 @@ public sealed class LocalProductImageStorage : IProductImageStorage
         return Task.FromResult(stream);
     }
 
+    /// <summary>Deletes the image identified by a valid storage key when it exists.</summary>
     public Task DeleteAsync(string storageKey, CancellationToken cancellationToken = default)
     {
         if (IsSafeKey(storageKey))

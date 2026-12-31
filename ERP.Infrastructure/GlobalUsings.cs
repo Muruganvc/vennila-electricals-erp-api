@@ -1,0 +1,16 @@
+global using ERP.Application.Abstractions.Auditing;
+global using ERP.Application.Abstractions.Persistence;
+global using ERP.Application.Abstractions.Results;
+global using ERP.Domain.Entities;
+global using ERP.Infrastructure.Auditing;
+global using ERP.Infrastructure.Persistence;
+global using Microsoft.EntityFrameworkCore;
+global using Microsoft.EntityFrameworkCore.ChangeTracking;
+global using Microsoft.EntityFrameworkCore.Metadata.Builders;
+global using Microsoft.EntityFrameworkCore.Storage;
+global using Microsoft.Extensions.Configuration;
+global using Microsoft.Extensions.DependencyInjection;
+global using Microsoft.Extensions.DependencyInjection.Extensions;
+global using Npgsql;
+global using System.Linq.Expressions;
+global using System.Text.Json;

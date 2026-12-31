@@ -1,13 +1,3 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Abstractions.Results;
-using ERP.Application.Features.Records;
-using ERP.Domain.Entities;
-using MediatR;
-using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
-using System.Text;
-using System.Text.Json;
-
 namespace ERP.Api.Endpoints;
 
 public static class RecordEndpoints
@@ -72,18 +62,18 @@ public static class RecordEndpoints
         var record = saveResult.Value;
         if (imageData is not null && record is not null && typeof(TEntity) == typeof(Product))
         {
-            var productId = Convert.ToInt64(record["id"], System.Globalization.CultureInfo.InvariantCulture);
+            var productId = record.GetValue<long>("id");
             await using var imageContent = new MemoryStream(imageData.Value.Bytes);
             var imageSaveResult = await sender.Send(new SaveProductImageCommand(
                 productId, image!.FileName, imageData.Value.ContentType,
                 imageData.Value.Bytes.LongLength, imageContent), cancellationToken);
             if (!imageSaveResult.IsSuccess)
                 return OperationResultHttpResults.ToHttpResult(imageSaveResult);
-            record["imageUrl"] = $"/api/products/{productId}/image";
+            record.SetValue("imageUrl", $"/api/products/{productId}/image");
         }
         return record is null
             ? Results.Problem("The record could not be created.", statusCode: StatusCodes.Status400BadRequest)
-            : Results.Created($"{context.Request.Path}/{record["id"]}", record);
+            : Results.Created($"{context.Request.Path}/{record.GetValue<long>("id")}", record);
     }
 
     private static async Task<IResult> Update<TEntity>(long id, HttpRequest request, ISender sender,
@@ -113,7 +103,7 @@ public static class RecordEndpoints
                 imageData.Value.Bytes.LongLength, imageContent), cancellationToken);
             if (!imageSaveResult.IsSuccess)
                 return OperationResultHttpResults.ToHttpResult(imageSaveResult);
-            record["imageUrl"] = $"/api/products/{id}/image";
+            record.SetValue("imageUrl", $"/api/products/{id}/image");
         }
         return record is null ? Results.NotFound() : Results.Ok(record);
     }

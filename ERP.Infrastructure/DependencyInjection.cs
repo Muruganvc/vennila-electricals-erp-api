@@ -1,17 +1,8 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Abstractions.Auditing;
-using ERP.Infrastructure.Auditing;
-using ERP.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Npgsql;
-
 namespace ERP.Infrastructure;
 
 public static class DependencyInjection
 {
+    /// <summary>Registers persistence and infrastructure services using the configured PostgreSQL connection.</summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("PostgreSQLConnection")

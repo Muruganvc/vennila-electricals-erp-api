@@ -1,5 +1,3 @@
-using ERP.Application.Abstractions.Auditing;
-
 namespace ERP.Infrastructure.Auditing;
 
 internal sealed class NullCurrentUserService : ICurrentUserService

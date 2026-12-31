@@ -1,12 +1,8 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
-
 namespace ERP.Api.Endpoints;
 
 public static class LookupEndpoints
 {
+    /// <summary>Maps routes that provide related-record and permission lookup options.</summary>
     public static IEndpointRouteBuilder MapLookupEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/lookups/{resource}", GetOptions);
@@ -22,31 +18,27 @@ public static class LookupEndpoints
         ClaimsPrincipal principal,
         IUnitOfWork unitOfWork,
         long? customerId,
-        long? employeeId,
         CancellationToken cancellationToken)
     {
-        var requiredPermissions = resource.ToLowerInvariant() switch
+        string[] requiredPermissions = resource.ToLowerInvariant() switch
         {
-            "categories" => new[]
-            {
+            "categories" =>
+            [
                 "products.read", "products.create", "products.update",
                 "categories.read", "categories.create", "categories.update",
                 "subcategories.read", "subcategories.create", "subcategories.update",
                 "brands.read", "brands.create", "brands.update"
-            },
-            "brands" or "units" => new[] { "products.read", "products.create", "products.update" },
-            "products" => new[] { "products.read", "sales.read", "sales.create", "purchases.read", "purchases.create" },
-            "suppliers" => new[] { "suppliers.read", "purchases.read", "purchases.create" },
-            "customers" => new[] { "customers.read", "sales.read", "sales.create" },
-            "sales-invoices" => new[] { "sales.read", "sales.return", "customer-payments.create" },
-            "customer-payment-customers" => new[] { "customers.read", "sales.read", "customer-payments.create" },
-            "customer-payment-invoices" => new[] { "sales.read", "customer-payments.create" },
-            "purchase-invoices" => new[] { "purchases.read", "purchases.return", "supplier-payments.create" },
-            "stock-locations" => new[] { "inventory.read", "inventory.transfer" },
-            "employees" => new[] { "employees.read" },
-            "leave-types" => new[] { "leave-types.read", "leave.apply", "leave-types.create", "leave-types.update" },
-            "employee-users" => new[] { "employees.read", "employees.create", "employees.update" },
-            "roles" => new[] { "roles.read", "users.create", "users.update" },
+            ],
+            "brands" or "units" => ["products.read", "products.create", "products.update"],
+            "products" => ["products.read", "sales.read", "sales.create", "purchases.read", "purchases.create"],
+            "suppliers" => ["suppliers.read", "purchases.read", "purchases.create"],
+            "customers" => ["customers.read", "sales.read", "sales.create"],
+            "sales-invoices" => ["sales.read", "sales.return", "customer-payments.create"],
+            "customer-payment-customers" => ["customers.read", "sales.read", "customer-payments.create"],
+            "customer-payment-invoices" => ["sales.read", "customer-payments.create"],
+            "purchase-invoices" => ["purchases.read", "purchases.return", "supplier-payments.create"],
+            "stock-locations" => ["inventory.read", "inventory.transfer"],
+            "roles" => ["roles.read", "users.create", "users.update"],
             _ => []
         };
         if (!HasAnyPermission(principal, requiredPermissions))
@@ -65,32 +57,9 @@ public static class LookupEndpoints
             "customer-payment-invoices" => await CustomerPaymentInvoiceOptions(unitOfWork, customerId, cancellationToken),
             "purchase-invoices" => Results.Ok(await PurchaseInvoiceOptions(unitOfWork, cancellationToken)),
             "stock-locations" => Results.Ok(await Options<StockLocation>(unitOfWork, entity => entity.Name, cancellationToken)),
-            "employees" => Results.Ok(await Options<Employee>(unitOfWork, entity => $"{entity.EmployeeCode} - {entity.Name}", cancellationToken)),
-            "leave-types" => Results.Ok(await Options<LeaveType>(unitOfWork, entity => entity.Name, cancellationToken)),
-            "employee-users" => Results.Ok(await EmployeeUserOptions(unitOfWork, employeeId, cancellationToken)),
             "roles" => Results.Ok(await RoleOptions(principal, unitOfWork, cancellationToken)),
             _ => Results.NotFound()
         };
-    }
-
-    private static async Task<IReadOnlyList<object>> EmployeeUserOptions(
-        IUnitOfWork unitOfWork,
-        long? employeeId,
-        CancellationToken cancellationToken)
-    {
-        var linkedEmployees = unitOfWork.Repository<Employee>().Query()
-            .Where(item => item.UserId != null);
-        if (employeeId is { } currentEmployeeId)
-            linkedEmployees = linkedEmployees.Where(item => item.Id != currentEmployeeId);
-        var linkedUserIds = await linkedEmployees
-            .Select(item => item.UserId ?? 0)
-            .ToArrayAsync(cancellationToken);
-        var users = await unitOfWork.Repository<AppUser>().Query()
-            .Where(item => item.IsActive && !linkedUserIds.Contains(item.Id))
-            .OrderBy(item => item.DisplayName)
-            .Select(item => new LookupItem(item.Id, item.DisplayName + " (" + item.Email + ")"))
-            .ToListAsync(cancellationToken);
-        return users.Cast<object>().ToArray();
     }
 
     private static async Task<IResult> GetBrandCategoryOptions(
@@ -117,12 +86,12 @@ public static class LookupEndpoints
     {
         var permissions = await unitOfWork.Repository<Permission>().Query()
             .OrderBy(item => item.Category).ThenBy(item => item.Name)
-            .Select(item => new { value = item.Id, label = item.Name, key = item.PermissionKey, category = item.Category })
+            .Select(item => new PermissionLookupOption(item.Id, item.Name, item.PermissionKey, item.Category))
             .ToListAsync(cancellationToken);
         return Results.Ok(permissions);
     }
 
-    private static async Task<IReadOnlyList<object>> RoleOptions(
+    private static async Task<IReadOnlyList<LookupItem>> RoleOptions(
         ClaimsPrincipal principal,
         IUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
@@ -133,7 +102,7 @@ public static class LookupEndpoints
             .OrderBy(item => item.Name)
             .Select(item => new LookupItem(item.Id, item.Name))
             .ToListAsync(cancellationToken);
-        return roles.Cast<object>().ToArray();
+        return roles;
     }
 
     private static async Task<IResult> GetProductByBarcode(string? code, ClaimsPrincipal principal, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
@@ -145,8 +114,7 @@ public static class LookupEndpoints
 
         var product = await unitOfWork.Repository<Product>().Query()
             .Where(item => item.IsActive && item.Barcode == code.Trim())
-            .Select(item => new
-            {
+            .Select(item => new ProductBarcodeProjection(
                 item.Id,
                 item.ProductName,
                 item.BrandId,
@@ -154,8 +122,7 @@ public static class LookupEndpoints
                 item.Barcode,
                 item.PurchasePrice,
                 item.SellingPrice,
-                item.GstPercentage
-            })
+                item.GstPercentage))
             .FirstOrDefaultAsync(cancellationToken);
         if (product is null)
             return Results.NotFound();
@@ -166,22 +133,20 @@ public static class LookupEndpoints
                 .Select(item => new BrandIdentity(item.Name, item.CompanyName))
                 .FirstOrDefaultAsync(cancellationToken)
             : null;
-        return Results.Ok(new
-        {
-            value = product.Id,
-            label = product.ProductName,
-            brandId = product.BrandId,
-            brandName = brand?.Name,
-            companyName = brand?.CompanyName,
+        return Results.Ok(new ProductBarcodeLookup(
+            product.Id,
+            product.ProductName,
+            product.BrandId,
+            brand?.Name,
+            brand?.CompanyName,
             product.ProductCode,
             product.Barcode,
             product.PurchasePrice,
             product.SellingPrice,
-            product.GstPercentage
-        });
+            product.GstPercentage));
     }
 
-    private static async Task<IReadOnlyList<object>> ProductOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<ProductLookupOption>> ProductOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var products = await unitOfWork.Repository<Product>().Query()
             .Where(item => item.IsActive)
@@ -217,34 +182,32 @@ public static class LookupEndpoints
         return products.Select(product =>
         {
             var brand = product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId) : null;
-            return (object)new
-            {
-                value = product.Id,
-                label = product.ProductName,
-                brandId = product.BrandId,
-                brandName = brand?.Name,
-                companyName = brand?.CompanyName,
+            return new ProductLookupOption(
+                product.Id,
+                product.ProductName,
+                product.BrandId,
+                brand?.Name,
+                brand?.CompanyName,
                 product.ProductCode,
                 product.Barcode,
                 product.PurchasePrice,
                 product.SellingPrice,
                 product.GstPercentage,
-                currentStock = stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock)
-            };
+                stockByProduct.GetValueOrDefault(product.Id, product.OpeningStock));
         }).ToArray();
     }
 
-    private static async Task<IReadOnlyList<object>> SalesInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<LookupItem>> SalesInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var invoices = await unitOfWork.Repository<SalesInvoice>().Query()
             .OrderByDescending(item => item.InvoiceDate)
             .ThenBy(item => item.InvoiceNumber)
             .Select(item => new LookupItem(item.Id, item.InvoiceNumber))
             .ToListAsync(cancellationToken);
-        return invoices.Cast<object>().ToArray();
+        return invoices;
     }
 
-    private static async Task<IReadOnlyList<object>> CustomerPaymentCustomerOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<LookupItem>> CustomerPaymentCustomerOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var customers = await unitOfWork.Repository<Customer>().ListAsync(cancellationToken: cancellationToken);
         return customers
@@ -253,7 +216,6 @@ public static class LookupEndpoints
             .Select(group => group.OrderBy(item => item.Id).First())
             .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
             .Select(item => new LookupItem(item.Id, item.Name.Trim()))
-            .Cast<object>()
             .ToArray();
     }
 
@@ -263,7 +225,7 @@ public static class LookupEndpoints
         CancellationToken cancellationToken)
     {
         if (customerId is not > 0)
-            return Results.Ok(Array.Empty<object>());
+            return Results.Ok(Array.Empty<CustomerPaymentInvoiceOption>());
 
         var invoices = await unitOfWork.Repository<SalesInvoice>().Query()
             .Where(item => item.CustomerId == customerId)
@@ -272,7 +234,7 @@ public static class LookupEndpoints
             .Select(item => new { item.Id, item.InvoiceNumber, item.TotalAmount })
             .ToListAsync(cancellationToken);
         if (invoices.Count == 0)
-            return Results.Ok(Array.Empty<object>());
+            return Results.Ok(Array.Empty<CustomerPaymentInvoiceOption>());
 
         var invoiceIds = invoices.Select(item => item.Id).ToArray();
         var allocatedAmounts = await unitOfWork.Repository<CustomerPaymentAllocation>().Query()
@@ -291,20 +253,20 @@ public static class LookupEndpoints
             item.InvoiceNumber,
             item.TotalAmount,
             item.TotalAmount - allocatedAmounts.GetValueOrDefault(item.Id) - returnedAmounts.GetValueOrDefault(item.Id)));
-        return Results.Ok(options.Cast<object>().ToArray());
+        return Results.Ok(options.ToArray());
     }
 
-    private static async Task<IReadOnlyList<object>> PurchaseInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<LookupItem>> PurchaseInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
     {
         var invoices = await unitOfWork.Repository<PurchaseInvoice>().Query()
             .OrderByDescending(item => item.InvoiceDate)
             .ThenBy(item => item.InvoiceNumber)
             .Select(item => new LookupItem(item.Id, item.InvoiceNumber))
             .ToListAsync(cancellationToken);
-        return invoices.Cast<object>().ToArray();
+        return invoices;
     }
 
-    private static async Task<IReadOnlyList<object>> Options<TEntity>(
+    private static async Task<IReadOnlyList<LookupItem>> Options<TEntity>(
         IUnitOfWork unitOfWork,
         System.Linq.Expressions.Expression<Func<TEntity, string>> label,
         CancellationToken cancellationToken)
@@ -317,7 +279,6 @@ public static class LookupEndpoints
             .Where(item => activeProperty?.GetValue(item) as bool? != false)
             .OrderBy(labelSelector)
             .Select(item => new LookupItem(item.Id, labelSelector(item)))
-            .Cast<object>()
             .ToArray();
         return rows;
     }
@@ -325,6 +286,39 @@ public static class LookupEndpoints
     private sealed record LookupItem(long Value, string Label);
     private sealed record CustomerPaymentInvoiceOption(long Value, string Label, decimal TotalAmount, decimal BalanceAmount);
     private sealed record BrandIdentity(string Name, string? CompanyName);
+    private sealed record PermissionLookupOption(long Value, string Label, string Key, string Category);
+    private sealed record ProductBarcodeProjection(
+        long Id,
+        string ProductName,
+        long? BrandId,
+        string ProductCode,
+        string? Barcode,
+        decimal PurchasePrice,
+        decimal SellingPrice,
+        decimal GstPercentage);
+    private sealed record ProductBarcodeLookup(
+        long Value,
+        string Label,
+        long? BrandId,
+        string? BrandName,
+        string? CompanyName,
+        string ProductCode,
+        string? Barcode,
+        decimal PurchasePrice,
+        decimal SellingPrice,
+        decimal GstPercentage);
+    private sealed record ProductLookupOption(
+        long Value,
+        string Label,
+        long? BrandId,
+        string? BrandName,
+        string? CompanyName,
+        string ProductCode,
+        string? Barcode,
+        decimal PurchasePrice,
+        decimal SellingPrice,
+        decimal GstPercentage,
+        decimal CurrentStock);
 
     private static bool HasAnyPermission(ClaimsPrincipal principal, params string[] permissions) =>
         principal.IsInRole("Super Admin") ||

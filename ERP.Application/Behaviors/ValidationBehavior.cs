@@ -1,7 +1,3 @@
-using FluentValidation;
-using ERP.Application.Abstractions.Results;
-using MediatR;
-
 namespace ERP.Application.Behaviors;
 
 public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidator<TRequest>> validators)
@@ -9,12 +5,13 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
     where TRequest : notnull
     where TResponse : IOperationResult<TResponse>
 {
+    /// <summary>Validates a request before invoking its next pipeline handler.</summary>
     public async Task<TResponse> Handle(
         TRequest request,
         RequestHandlerDelegate<TResponse> next,
         CancellationToken cancellationToken)
     {
-        var failures = new List<OperationError>();
+        List<OperationError> failures = [];
         foreach (var validator in validators)
         {
             var result = await validator.ValidateAsync(request, cancellationToken);

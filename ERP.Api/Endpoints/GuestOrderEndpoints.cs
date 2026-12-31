@@ -1,19 +1,10 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Features.Commerce;
-using ERP.Application.Features.Records;
-using ERP.Domain.Entities;
-using ERP.Api.Services;
-using MediatR;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.RateLimiting;
-using System.Threading.RateLimiting;
-
 namespace ERP.Api.Endpoints;
 
 public static class GuestOrderEndpoints
 {
     public const string SubmissionRateLimitPolicy = "guest-order-submissions";
 
+    /// <summary>Maps public storefront and guest-order routes.</summary>
     public static RouteGroupBuilder MapGuestOrderEndpoints(this RouteGroupBuilder api)
     {
         api.MapGet("/storefront/products", async (HttpRequest request, ISender sender, CancellationToken token) =>
@@ -58,6 +49,7 @@ public static class GuestOrderEndpoints
         return api;
     }
 
+    /// <summary>Registers the fixed-window limiter used to throttle guest-order submissions.</summary>
     public static RateLimiterOptions AddGuestOrderRateLimit(this RateLimiterOptions options)
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;

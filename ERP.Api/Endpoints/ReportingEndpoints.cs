@@ -1,10 +1,8 @@
-using ERP.Application.Features.Reporting;
-using MediatR;
-
 namespace ERP.Api.Endpoints;
 
 public static class ReportingEndpoints
 {
+    /// <summary>Maps dashboard summary and report-generation routes.</summary>
     public static IEndpointRouteBuilder MapReportingEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/dashboard/summary", async (ISender sender, CancellationToken token) =>

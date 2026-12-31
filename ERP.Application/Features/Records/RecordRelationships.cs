@@ -1,13 +1,8 @@
-using System.Text.Json;
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Abstractions.Results;
-using ERP.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
-
 namespace ERP.Application.Features.Records;
 
 internal static class RecordRelationships
 {
+    /// <summary>Synchronizes relationship fields supplied for users, roles, and brands.</summary>
     public static async Task<OperationResult<bool>> ApplyAsync<TEntity>(
         IUnitOfWork unitOfWork,
         TEntity entity,
@@ -88,7 +83,7 @@ internal static class RecordRelationships
         if (property.Value.ValueKind != JsonValueKind.Array)
             return false;
 
-        ids = property.Value.EnumerateArray()
+        ids = [.. property.Value.EnumerateArray()
             .Select(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt64(out var number)
                 ? number
                 : item.ValueKind == JsonValueKind.String && long.TryParse(item.GetString(), out var parsed)
@@ -96,8 +91,7 @@ internal static class RecordRelationships
                     : (long?)null)
             .Where(value => value.HasValue)
             .Select(value => value!.Value)
-            .Distinct()
-            .ToArray();
+            .Distinct()];
         return true;
     }
 
@@ -112,7 +106,7 @@ internal static class RecordRelationships
         if (property.Value.ValueKind != JsonValueKind.Array)
             return OperationResult<long[]?>.ValidationFailure("Categories must be provided as a list.");
 
-        var parsedIds = new List<long>();
+        List<long> parsedIds = [];
         foreach (var item in property.Value.EnumerateArray())
         {
             long id;
@@ -133,6 +127,6 @@ internal static class RecordRelationships
             parsedIds.Add(id);
         }
 
-        return OperationResult<long[]?>.Success(parsedIds.Distinct().ToArray());
+        return OperationResult<long[]?>.Success([.. parsedIds.Distinct()]);
     }
 }

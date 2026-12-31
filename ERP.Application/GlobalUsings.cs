@@ -1,0 +1,17 @@
+global using ERP.Application.Abstractions.Persistence;
+global using ERP.Application.Abstractions.Results;
+global using ERP.Application.Behaviors;
+global using ERP.Application.Features.Commerce;
+global using ERP.Application.Features.Records;
+global using ERP.Domain.Entities;
+global using FluentValidation;
+global using MediatR;
+global using Microsoft.AspNetCore.Identity;
+global using Microsoft.EntityFrameworkCore;
+global using Microsoft.Extensions.DependencyInjection;
+global using System.Globalization;
+global using System.Linq.Expressions;
+global using System.Reflection;
+global using System.Text.Json;
+global using System.Text.Json.Serialization;
+global using System.Text.RegularExpressions;

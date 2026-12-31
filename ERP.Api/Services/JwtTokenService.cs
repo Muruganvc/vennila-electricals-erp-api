@@ -1,15 +1,10 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
-using ERP.Domain.Entities;
-using Microsoft.IdentityModel.Tokens;
-
 namespace ERP.Api.Services;
 
 public sealed class JwtTokenService(IConfiguration configuration)
 {
     private static readonly TimeSpan AccessTokenLifetime = TimeSpan.FromMinutes(15);
 
+    /// <summary>Creates a signed access token containing the user's roles and permissions.</summary>
     public (string Token, DateTimeOffset ExpiresAt) Create(AppUser user, IReadOnlyCollection<Role> roles, IReadOnlyCollection<Permission> permissions)
     {
         var expiresAt = DateTimeOffset.UtcNow.Add(AccessTokenLifetime);
@@ -36,6 +31,7 @@ public sealed class JwtTokenService(IConfiguration configuration)
         return (new JwtSecurityTokenHandler().WriteToken(token), expiresAt);
     }
 
+    /// <summary>Returns the configured signing key or throws when it is missing or too short.</summary>
     public SymmetricSecurityKey GetSigningKey()
     {
         var configuredKey = configuration["Jwt:SigningKey"];

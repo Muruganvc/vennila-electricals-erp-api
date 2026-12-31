@@ -1,15 +1,8 @@
-using ERP.Application.Features.Commerce;
-using ERP.Application.Features.Records;
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Abstractions.Results;
-using ERP.Domain.Entities;
-using MediatR;
-using Microsoft.EntityFrameworkCore;
-
 namespace ERP.Api.Endpoints;
 
 public static class CommerceEndpoints
 {
+    /// <summary>Maps invoice, return, and payment routes.</summary>
     public static IEndpointRouteBuilder MapCommerceEndpoints(this IEndpointRouteBuilder endpoints)
     {
         MapInvoiceResource(endpoints, "/sales", isSales: true);

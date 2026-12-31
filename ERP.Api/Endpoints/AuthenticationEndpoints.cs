@@ -1,12 +1,3 @@
-using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
-using ERP.Application.Abstractions.Persistence;
-using ERP.Domain.Entities;
-using ERP.Api.Services;
-using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
-
 namespace ERP.Api.Endpoints;
 
 public static class AuthenticationEndpoints
@@ -14,6 +5,7 @@ public static class AuthenticationEndpoints
     private const string RefreshCookie = "inventra.refresh";
     private static readonly TimeSpan RefreshLifetime = TimeSpan.FromDays(30);
 
+    /// <summary>Maps authentication, profile, and password-management routes.</summary>
     public static RouteGroupBuilder MapAuthenticationEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/auth");

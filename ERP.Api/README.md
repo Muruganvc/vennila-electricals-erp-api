@@ -45,7 +45,7 @@ psql --host <host> --username <user> --dbname <empty-database> --set ON_ERROR_ST
 
 ## Database updates
 
-For an existing PostgreSQL database, review the release-specific migration files in the repository-level `Database` directory and apply only the required migrations, in date order, after taking and verifying a backup. Current migrations include `20261227_sales_invoice_free_text_items.sql`, `20261228_brand_category_mapping.sql`, `20261229_force_password_change.sql`, `20261230_api_list_performance_indexes.sql`, `20261230_employee_attendance.sql`, and `20261230_remove_attendance.sql`. The attendance removal migration permanently deletes attendance records and permissions and drops attendance tables. New databases receive the current schema through the consolidated fresh-install script; do not apply the migrations to a fresh database.
+For an existing PostgreSQL database, review the release-specific migration files in the repository-level `Database` directory and apply only the required migrations, in date order, after taking and verifying a backup. Current migrations include `20261227_sales_invoice_free_text_items.sql`, `20261228_brand_category_mapping.sql`, `20261229_force_password_change.sql`, `20261230_api_list_performance_indexes.sql`, `20261230_employee_attendance.sql`, `20261230_remove_attendance.sql`, and `20261231_remove_workforce.sql`. The Workforce removal migration permanently deletes employee, leave, permission-time, and attendance data, drops their tables, and removes their permission entries. New databases receive the current schema through the consolidated fresh-install script; do not apply the migrations to a fresh database.
 
 ## Project and package versions
 
@@ -63,7 +63,6 @@ All routes below are under `/api`. Except for health, login, and refresh, reques
 - `auth`: login, refresh-cookie rotation, logout, current profile, profile update, and password change.
 - Master data: categories, subcategories, brands, units, suppliers, customers, tax rates, and products (including image upload/read and barcode lookup).
 - Administration: users, roles and permission assignments, permissions, settings, company profile, and selectable lookup lists.
-- Workforce: employee records, self-service and manual attendance, configurable working days/timezone, leave requests, and permission-time requests with review actions.
 - Super Admin-only `GET /api/administration/database-backup`: downloads a restorable plain SQL PostgreSQL dump.
 - Super Admin-only `GET /api/administration/database-backup/restore-script`: downloads the fresh-install schema combined with live table data.
 - Inventory: current stock/alerts, movement history, stock adjustments, and location transfers.

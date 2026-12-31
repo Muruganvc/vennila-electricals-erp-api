@@ -1,17 +1,15 @@
-using ERP.Application.Abstractions.Persistence;
-using ERP.Application.Abstractions.Results;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
-
 namespace ERP.Infrastructure.Persistence;
 
 public sealed class UnitOfWork(DbContext context) : IUnitOfWork
 {
+    /// <summary>Gets the repository for the requested entity type.</summary>
     public IRepository<TEntity> Repository<TEntity>() where TEntity : class => new Repository<TEntity>(context);
 
+    /// <summary>Persists pending changes and returns the number of affected entries.</summary>
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
         context.SaveChangesAsync(cancellationToken);
 
+    /// <summary>Allocates the next invoice sequence value within the active database transaction.</summary>
     public async Task<long> NextInvoiceSequenceAsync(string documentType, string prefix, CancellationToken cancellationToken = default)
     {
         var transaction = context.Database.CurrentTransaction
@@ -46,6 +44,7 @@ public sealed class UnitOfWork(DbContext context) : IUnitOfWork
         return Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Runs an operation in a transaction, committing successful results and rolling back failures.</summary>
     public async Task<TResult> ExecuteInTransactionAsync<TResult>(
         Func<CancellationToken, Task<TResult>> operation,
         CancellationToken cancellationToken = default)

@@ -1,10 +1,3 @@
-using ERP.Application.Abstractions.Auditing;
-using ERP.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.ChangeTracking;
-using Microsoft.EntityFrameworkCore.Storage;
-using System.Text.Json;
-
 namespace ERP.Infrastructure.Persistence;
 
 public abstract class GenericDbContext<TContext>(
@@ -18,6 +11,7 @@ public abstract class GenericDbContext<TContext>(
         base.OnModelCreating(modelBuilder);
     }
 
+    /// <summary>Saves pending changes with audit metadata and audit-log entries.</summary>
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         ApplyAuditMetadata();
@@ -48,6 +42,7 @@ public abstract class GenericDbContext<TContext>(
         return result;
     }
 
+    /// <summary>Asynchronously saves pending changes with audit metadata and audit-log entries.</summary>
     public override async Task<int> SaveChangesAsync(
         bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
@@ -93,7 +88,7 @@ public abstract class GenericDbContext<TContext>(
             .OfType<PendingAuditEntry>()
             .ToArray();
 
-        return auditLogs.ToList();
+        return [.. auditLogs];
     }
 
     private PendingAuditEntry? CreateAuditEntry(EntityEntry entry, DateTimeOffset occurredAt, long? userId)

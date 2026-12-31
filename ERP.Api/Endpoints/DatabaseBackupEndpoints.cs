@@ -1,14 +1,3 @@
-using System.Diagnostics;
-using System.Data;
-using System.Text;
-using System.Text.RegularExpressions;
-using ERP.Application.Abstractions.Auditing;
-using ERP.Application.Abstractions.Persistence;
-using ERP.Domain.Entities;
-using ERP.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
-
 namespace ERP.Api.Endpoints;
 
 public static class DatabaseBackupEndpoints
@@ -37,6 +26,7 @@ public static class DatabaseBackupEndpoints
         IReadOnlyList<string> PrimaryKeyColumns,
         IReadOnlySet<string> SelfReferenceColumns);
 
+    /// <summary>Maps database backup, restore-script, and backup-history routes.</summary>
     public static IEndpointRouteBuilder MapDatabaseBackupEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/administration/database-backup", Download)
@@ -197,13 +187,13 @@ public static class DatabaseBackupEndpoints
             await sourceDatabase.OpenAsync(cancellationToken);
             await using var snapshot = await sourceDatabase.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
-            var sessionSettings = new[]
-            {
+            string[] sessionSettings =
+            [
                 "SET LOCAL DateStyle = 'ISO, YMD';",
                 "SET LOCAL TimeZone = 'UTC';",
                 "SET LOCAL IntervalStyle = 'iso_8601';",
                 "SET LOCAL standard_conforming_strings = on;"
-            };
+            ];
             foreach (var setting in sessionSettings)
             {
                 await using var settings = new NpgsqlCommand(setting, sourceDatabase, snapshot);
@@ -288,10 +278,10 @@ public static class DatabaseBackupEndpoints
             database,
             transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var tables = new List<string>();
+        List<string> tables = [];
         while (await reader.ReadAsync(cancellationToken))
             tables.Add(reader.GetString(0));
-        return tables.ToArray();
+        return [.. tables];
     }
 
     private static async Task<BackupTable> ReadTableDefinitionAsync(
@@ -311,7 +301,7 @@ public static class DatabaseBackupEndpoints
             WHERE info.table_schema = 'public' AND info.table_name = @tableName
             ORDER BY info.ordinal_position;
             """;
-        var columns = new List<BackupColumn>();
+        List<BackupColumn> columns = [];
         await using (var command = new NpgsqlCommand(columnsQuery, database, transaction))
         {
             command.Parameters.AddWithValue("tableName", tableName);
@@ -382,7 +372,7 @@ public static class DatabaseBackupEndpoints
         await using var command = new NpgsqlCommand(query, database, transaction);
         command.Parameters.AddWithValue("tableName", tableName);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var columns = new List<string>();
+        List<string> columns = [];
         while (await reader.ReadAsync(cancellationToken))
             columns.Add(reader.GetString(0));
         return columns;
