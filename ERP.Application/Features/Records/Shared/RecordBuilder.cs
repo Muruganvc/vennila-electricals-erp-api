@@ -5,7 +5,7 @@ internal static class RecordBuilder
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> ProtectedFields = new(StringComparer.OrdinalIgnoreCase)
     {
-        "id", "createdAt", "updatedAt", "version", "createdBy", "modifiedBy", "passwordHash", "tokenHash", "lastLoginAt", "isSingleton", "isSystem", "roleIds", "permissionIds", "productImage", "employeeCode"
+        "id", "createdAt", "updatedAt", "version", "createdBy", "modifiedBy", "passwordHash", "tokenHash", "lastLoginAt", "isSingleton", "isSystem", "roleIds", "permissionIds", "productImage", "employeeCode", "productCode"
     };
 
     /// <summary>Copies eligible JSON fields into writable entity properties.</summary>

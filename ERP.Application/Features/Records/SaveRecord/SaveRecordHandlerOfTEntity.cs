@@ -60,6 +60,11 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 repository.Update(entity);
 
             await unitOfWork.SaveChangesAsync(token);
+            if (request.Id is null && entity is Product createdProduct)
+            {
+                createdProduct.ProductCode = await GenerateProductCodeAsync(token);
+                await unitOfWork.SaveChangesAsync(token);
+            }
             if (request.Id is null && entity is Supplier createdSupplier)
             {
                 createdSupplier.Code = $"SUP-{createdSupplier.Id.ToString("D2", CultureInfo.InvariantCulture)}";
@@ -84,6 +89,30 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 result.SetValue("temporaryPassword", temporaryPassword);
             return OperationResult<RecordDto?>.Success(result);
         }, cancellationToken);
+    }
+
+    private async Task<string> GenerateProductCodeAsync(CancellationToken cancellationToken)
+    {
+        var existingCodes = await unitOfWork.Repository<Product>().Query()
+            .Select(item => item.ProductCode)
+            .ToListAsync(cancellationToken);
+
+        var highestSequence = 0;
+        var usedSequences = new HashSet<int>();
+        foreach (var code in existingCodes)
+        {
+            if (code?.StartsWith("PROD-", StringComparison.OrdinalIgnoreCase) != true ||
+                code.Length != 10 ||
+                !int.TryParse(code.AsSpan(5), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence))
+                continue;
+            usedSequences.Add(sequence);
+            highestSequence = Math.Max(highestSequence, sequence);
+        }
+
+        var nextSequence = highestSequence + 1;
+        while (usedSequences.Contains(nextSequence))
+            nextSequence++;
+        return $"PROD-{nextSequence.ToString("D5", CultureInfo.InvariantCulture)}";
     }
 
     private static bool TryReadOpeningStock(JsonElement body, out decimal value)

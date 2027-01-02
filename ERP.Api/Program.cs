@@ -89,6 +89,7 @@ if (!hasConfiguredOrigins)
     app.Logger.LogWarning("Cors:AllowedOrigins is not configured; only built-in local and packaged Capacitor app origins will be allowed.");
 
 app.UseExceptionHandler();
+    app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("Angular");
 app.UseRateLimiter();
@@ -120,7 +121,6 @@ app.MapScalarApiReference("/swagger", options => options
     .WithOpenApiRoutePattern("/openapi/{documentName}.json")
     .AddPreferredSecuritySchemes("Bearer"));
 
-app.UseHttpsRedirection();
 app.MapInventraApi();
 
 app.Run();

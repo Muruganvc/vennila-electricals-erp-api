@@ -12,7 +12,7 @@ public sealed class SaveRecordValidator<TEntity> : AbstractValidator<SaveRecordC
         [typeof(Supplier)] = ["name"],
         [typeof(Customer)] = ["code", "name"],
         [typeof(TaxRate)] = ["name", "hsnCode", "percentage", "effectiveFrom"],
-        [typeof(Product)] = ["productCode", "productName", "categoryId", "unitId", "gstPercentage", "mrp", "purchasePrice", "sellingPrice"],
+        [typeof(Product)] = ["productName", "categoryId", "unitId", "gstPercentage", "mrp", "purchasePrice", "sellingPrice"],
         [typeof(StockLocation)] = ["code", "name"],
         [typeof(Role)] = ["code", "name", "permissionIds"],
         [typeof(Permission)] = ["key", "name", "category"],
