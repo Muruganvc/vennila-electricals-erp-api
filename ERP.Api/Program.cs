@@ -1,6 +1,6 @@
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
+builder.Services.AddSingleton<ICurrentUserService, HttpCurrentUserService>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddOpenApi(options =>
