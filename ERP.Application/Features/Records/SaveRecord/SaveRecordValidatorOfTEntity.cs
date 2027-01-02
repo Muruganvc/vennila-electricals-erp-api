@@ -5,16 +5,16 @@ public sealed class SaveRecordValidator<TEntity> : AbstractValidator<SaveRecordC
 {
     private static readonly IReadOnlyDictionary<Type, string[]> RequiredFields = new Dictionary<Type, string[]>
     {
-        [typeof(Category)] = ["code", "name"],
+        [typeof(Category)] = ["name"],
         [typeof(Subcategory)] = ["categoryId", "name"],
         [typeof(Brand)] = ["name"],
         [typeof(ERP.Domain.Entities.Unit)] = ["name", "abbreviation"],
         [typeof(Supplier)] = ["name"],
-        [typeof(Customer)] = ["code", "name"],
+        [typeof(Customer)] = ["name"],
         [typeof(TaxRate)] = ["name", "hsnCode", "percentage", "effectiveFrom"],
         [typeof(Product)] = ["productName", "categoryId", "unitId", "gstPercentage", "mrp", "purchasePrice", "sellingPrice"],
-        [typeof(StockLocation)] = ["code", "name"],
-        [typeof(Role)] = ["code", "name", "permissionIds"],
+        [typeof(StockLocation)] = ["name"],
+        [typeof(Role)] = ["name", "permissionIds"],
         [typeof(Permission)] = ["key", "name", "category"],
         [typeof(AppSetting)] = ["key", "value"],
         [typeof(AppUser)] = ["userName", "displayName", "email", "roleIds"],

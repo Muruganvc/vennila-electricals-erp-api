@@ -32,8 +32,21 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                     .AnyAsync(item => item.BrandId == brandId && item.CategoryId == candidateProduct.CategoryId, token))
                 return OperationResult<RecordDto?>.ValidationFailure(
                     "The selected category is not assigned to this brand or company.");
-            if (entity is Supplier supplier && request.Id is null)
-                supplier.Code = $"PENDING-{Guid.NewGuid():N}";
+            if (request.Id is null)
+            {
+                if (entity is Supplier supplier)
+                    supplier.Code = await GenerateCodeAsync("SUP", () => unitOfWork.Repository<Supplier>().Query().Select(item => item.Code).ToListAsync(token));
+                else if (entity is Customer customer)
+                    customer.Code = await GenerateCodeAsync("CUST", () => unitOfWork.Repository<Customer>().Query().Select(item => item.Code).ToListAsync(token));
+                else if (entity is Category category)
+                    category.Code = await GenerateCodeAsync("CAT", () => unitOfWork.Repository<Category>().Query().Select(item => item.Code).ToListAsync(token));
+                else if (entity is Product newProduct)
+                    newProduct.ProductCode = await GenerateCodeAsync("PROD", () => unitOfWork.Repository<Product>().Query().Select(item => item.ProductCode).ToListAsync(token));
+                else if (entity is StockLocation location)
+                    location.Code = await GenerateCodeAsync("LOC", () => unitOfWork.Repository<StockLocation>().Query().Select(item => item.Code).ToListAsync(token));
+                else if (entity is Role role)
+                    role.Code = await GenerateCodeAsync("ROLE", () => unitOfWork.Repository<Role>().Query().Select(item => item.Code).ToListAsync(token));
+            }
 
             string? temporaryPassword = null;
             if (entity is AppUser user && request.Id is null)
@@ -60,20 +73,6 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 repository.Update(entity);
 
             await unitOfWork.SaveChangesAsync(token);
-            if (request.Id is null && entity is Product createdProduct)
-            {
-                createdProduct.ProductCode = await GenerateProductCodeAsync(token);
-                await unitOfWork.SaveChangesAsync(token);
-            }
-            if (request.Id is null && entity is Supplier createdSupplier)
-            {
-                createdSupplier.Code = $"SUP-{createdSupplier.Id.ToString("D2", CultureInfo.InvariantCulture)}";
-                if (await unitOfWork.Repository<Supplier>().Query()
-                        .AnyAsync(item => item.Id != createdSupplier.Id && item.Code == createdSupplier.Code, token))
-                    return OperationResult<RecordDto?>.ValidationFailure(
-                        "The generated supplier code already exists.");
-                await unitOfWork.SaveChangesAsync(token);
-            }
             var relationships = await RecordRelationships.ApplyAsync(unitOfWork, entity, request.Body, token);
             if (!relationships.IsSuccess)
                 return OperationResult<RecordDto?>.ValidationFailure(relationships.Errors);
@@ -91,19 +90,19 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
         }, cancellationToken);
     }
 
-    private async Task<string> GenerateProductCodeAsync(CancellationToken cancellationToken)
+    private static async Task<string> GenerateCodeAsync(
+        string prefix,
+        Func<Task<List<string>>> loadCodes)
     {
-        var existingCodes = await unitOfWork.Repository<Product>().Query()
-            .Select(item => item.ProductCode)
-            .ToListAsync(cancellationToken);
-
-        var highestSequence = 0;
+        var existingCodes = await loadCodes();
         var usedSequences = new HashSet<int>();
+        var highestSequence = 0;
         foreach (var code in existingCodes)
         {
-            if (code?.StartsWith("PROD-", StringComparison.OrdinalIgnoreCase) != true ||
-                code.Length != 10 ||
-                !int.TryParse(code.AsSpan(5), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence))
+            if (code?.StartsWith($"{prefix}-", StringComparison.OrdinalIgnoreCase) != true)
+                continue;
+            var suffix = code[(prefix.Length + 1)..];
+            if (!int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out var sequence))
                 continue;
             usedSequences.Add(sequence);
             highestSequence = Math.Max(highestSequence, sequence);
@@ -112,7 +111,7 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
         var nextSequence = highestSequence + 1;
         while (usedSequences.Contains(nextSequence))
             nextSequence++;
-        return $"PROD-{nextSequence.ToString("D5", CultureInfo.InvariantCulture)}";
+        return $"{prefix}-{nextSequence.ToString(CultureInfo.InvariantCulture)}";
     }
 
     private static bool TryReadOpeningStock(JsonElement body, out decimal value)
