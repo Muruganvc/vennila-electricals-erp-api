@@ -44,6 +44,19 @@ builder.Services.AddOpenApi(options =>
     });
 });
 builder.Services.AddProblemDetails();
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes
+        .Concat(["text/csv"])
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+    options.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+    options.Level = CompressionLevel.Fastest);
 builder.Services.AddRateLimiter(options => options.AddGuestOrderRateLimit());
 var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
@@ -89,6 +102,7 @@ if (!hasConfiguredOrigins)
     app.Logger.LogWarning("Cors:AllowedOrigins is not configured; only built-in local and packaged Capacitor app origins will be allowed.");
 
 app.UseExceptionHandler();
+    app.UseResponseCompression();
     app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("Angular");

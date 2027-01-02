@@ -13,7 +13,9 @@ public static class DependencyInjection
             throw new InvalidOperationException(
                 "Configure 'ConnectionStrings:PostgreSQLConnection' or provide Render's PostgreSQL 'DATABASE_URL'.");
 
-        services.AddDbContext<InventraDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddDbContextPool<InventraDbContext>(
+            options => options.UseNpgsql(connectionString),
+            poolSize: 128);
         services.TryAddScoped<ICurrentUserService, NullCurrentUserService>();
         services.AddScoped<DbContext>(provider => provider.GetRequiredService<InventraDbContext>());
         services.AddScoped<IUnitOfWork, UnitOfWork>();
